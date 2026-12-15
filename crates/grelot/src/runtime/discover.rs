@@ -10,6 +10,8 @@ use x11rb::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const WINDOW_LIMIT: usize = 1024;
+
 pub(super) struct Discovery {
     root: Window,
     active: Atom,
@@ -239,6 +241,62 @@ impl Discovery {
             .and_then(|w| self.window_rect(x, w));
     }
 
+    fn watch_window(x: &RustConnection, window: Window) {
+        let _ = x.change_window_attributes(
+            window,
+            &ChangeWindowAttributesAux::new()
+                .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+        );
+    }
+
+    fn is_viewable(x: &RustConnection, window: Window) -> bool {
+        x.get_window_attributes(window)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| r.map_state == MapState::VIEWABLE)
+    }
+
+    fn reserve_dock(&self, x: &RustConnection, window: Window, root: Rect, desktop: &mut Desktop) {
+        let Some(geometry) = self.window_rect(x, window) else {
+            return;
+        };
+        let partial = Self::property(x, window, self.partial, AtomEnum::CARDINAL, 12);
+        let mut reserved = struts(&partial, root);
+        if partial.len() != 12 || reserved.is_empty() {
+            reserved = struts(
+                &Self::property(x, window, self.strut, AtomEnum::CARDINAL, 4),
+                root,
+            );
+        }
+        // An internal-edge bar may report a root-edge reservation far
+        // from its window. Use the actual dock bounds in that case.
+        reserved.retain(|r| {
+            r.overlap(geometry).is_some()
+                && if r.w >= r.h {
+                    r.y == geometry.y && r.bottom() == geometry.bottom()
+                } else {
+                    r.x == geometry.x && r.right() == geometry.right()
+                }
+        });
+        for monitor in &mut desktop.monitors {
+            let r = monitor.rect;
+            for region in &reserved {
+                if let Some(local) = region.overlap(r) {
+                    monitor.reservations.push(local);
+                }
+            }
+            if let Some(local) = geometry.overlap(r) {
+                if local.x == r.x
+                    || local.y == r.y
+                    || local.right() == r.right()
+                    || local.bottom() == r.bottom()
+                {
+                    monitor.reservations.push(local);
+                }
+            }
+        }
+    }
+
     pub fn read(&self, x: &RustConnection) -> Result<Desktop> {
         let size = x.get_geometry(self.root)?.reply()?;
         let root = Rect {
@@ -266,12 +324,21 @@ impl Discovery {
             })
             .filter(|path| path.is_absolute())
             .or_else(|| self.i3_env.clone());
-        let candidates = x.query_tree(self.root)?.reply()?.children;
-        let mut windows = Self::property(x, self.root, self.list, AtomEnum::WINDOW, 1024);
-        windows.extend(candidates);
+        let mut candidates = x.query_tree(self.root)?.reply()?.children;
+        candidates.sort_unstable();
+        let mut windows = Self::property(
+            x,
+            self.root,
+            self.list,
+            AtomEnum::WINDOW,
+            WINDOW_LIMIT as u32,
+        );
+        windows.extend_from_slice(&candidates);
         windows.sort_unstable();
         windows.dedup();
-        for window in windows.into_iter().take(1024) {
+        windows.truncate(WINDOW_LIMIT);
+        let mut frames = Vec::new();
+        for &window in &windows {
             let types = Self::property(x, window, self.kind, AtomEnum::ATOM, 16);
             let own = Self::property(x, window, self.wm_pid, AtomEnum::CARDINAL, 1).first()
                 == Some(&std::process::id());
@@ -282,19 +349,14 @@ impl Discovery {
             if types.contains(&self.notification) {
                 continue;
             }
-            let _ = x.change_window_attributes(
-                window,
-                &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
-            );
-            if x.get_window_attributes(window)
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .is_none_or(|r| r.map_state != MapState::VIEWABLE)
-            {
+            Self::watch_window(x, window);
+            if !Self::is_viewable(x, window) {
                 continue;
             }
             if !types.contains(&self.dock) {
+                if types.is_empty() && candidates.binary_search(&window).is_ok() {
+                    frames.push(window);
+                }
                 let state = Self::property(x, window, self.state, AtomEnum::ATOM, 64);
                 // i3 keeps one workspace viewable per output, even when
                 // another of those workspaces is _NET_CURRENT_DESKTOP.
@@ -311,42 +373,34 @@ impl Discovery {
                 }
                 continue;
             }
-            let Some(geometry) = self.window_rect(x, window) else {
+            self.reserve_dock(x, window, root, &mut desktop);
+        }
+        // i3 reparents i3bar into a frame without listing the dock in
+        // _NET_CLIENT_LIST. Check one level below viewable, untyped frames.
+        let mut remaining = WINDOW_LIMIT;
+        for frame in frames {
+            if remaining == 0 {
+                break;
+            }
+            let Some(tree) = x
+                .query_tree(frame)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+            else {
                 continue;
             };
-            let partial = Self::property(x, window, self.partial, AtomEnum::CARDINAL, 12);
-            let mut reserved = struts(&partial, root);
-            if partial.len() != 12 || reserved.is_empty() {
-                reserved = struts(
-                    &Self::property(x, window, self.strut, AtomEnum::CARDINAL, 4),
-                    root,
-                );
-            }
-            // An internal-edge bar may report a root-edge reservation far
-            // from its window. Use the actual dock bounds in that case.
-            reserved.retain(|r| {
-                r.overlap(geometry).is_some()
-                    && if r.w >= r.h {
-                        r.y == geometry.y && r.bottom() == geometry.bottom()
-                    } else {
-                        r.x == geometry.x && r.right() == geometry.right()
-                    }
-            });
-            for monitor in &mut desktop.monitors {
-                let r = monitor.rect;
-                for region in &reserved {
-                    if let Some(local) = region.overlap(r) {
-                        monitor.reservations.push(local);
-                    }
+            let count = tree.children.len().min(remaining);
+            remaining -= count;
+            for window in tree.children.into_iter().take(count) {
+                if windows.binary_search(&window).is_ok()
+                    || !Self::property(x, window, self.kind, AtomEnum::ATOM, 16)
+                        .contains(&self.dock)
+                {
+                    continue;
                 }
-                if let Some(local) = geometry.overlap(r) {
-                    if local.x == r.x
-                        || local.y == r.y
-                        || local.right() == r.right()
-                        || local.bottom() == r.bottom()
-                    {
-                        monitor.reservations.push(local);
-                    }
+                Self::watch_window(x, window);
+                if Self::is_viewable(x, window) {
+                    self.reserve_dock(x, window, root, &mut desktop);
                 }
             }
         }

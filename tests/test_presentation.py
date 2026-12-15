@@ -484,3 +484,39 @@ def test_m05_detected_links_and_open_result_policies(tmp_path):
                     print(f"LINK_RESULT mode={mode} confirmation={confirmation} resident={resident} overflow={bool(actions)} failure={fails}")
                 wait_for(lambda:not mapped_windows())
     asyncio.run(run())
+
+
+def test_m05_reparented_i3bar_reserves_both_edges(tmp_path):
+    async def run():
+        for edge in ("top", "bottom"):
+            case = tmp_path / edge
+            case.mkdir()
+            with large_desktop(case, i3_extra=f"bar {{\n position {edge}\n mode dock\n}}\n") as desktop:
+                env = environment(case, f'animation.enabled=false\nlayout.position="{edge}-right"\n')
+                env["DISPLAY"] = desktop["DISPLAY"]
+
+                def x(*args):
+                    return sp.check_output(args, env=env, text=True, timeout=3)
+
+                def ready_bar():
+                    tree = x("xwininfo", "-root", "-tree")
+                    match = re.search(r'(0x[0-9a-f]+) "i3bar for output [^"]+"', tree)
+                    if match and "IsViewable" in x("xwininfo", "-id", match[1]):
+                        return int(match[1], 16)
+                    return None
+
+                bar = wait_for(ready_bar)
+                assert f"0x{bar:x}" not in x("xprop", "-root", "_NET_CLIENT_LIST")
+                assert "_NET_WM_WINDOW_TYPE_DOCK" in x("xprop", "-id", hex(bar), "_NET_WM_WINDOW_TYPE")
+                _, bar_y, _, bar_height = rectangle(bar, env)
+                async with clients() as (bus,), daemon(env, bus):
+                    await send(bus, "Leave room for the i3bar")
+                    toast, = wait_for(lambda: [int(window, 16) for window in re.findall(
+                        r'(0x[0-9a-f]+) "Grelot":', x("xwininfo", "-root", "-tree"))
+                        if "IsViewable" in x("xwininfo", "-id", window)])
+                    _, toast_y, _, toast_height = rectangle(toast, env)
+                    if edge == "top":
+                        assert toast_y == bar_y + bar_height + 16
+                    else:
+                        assert toast_y + toast_height == bar_y - 16
+    asyncio.run(run())
