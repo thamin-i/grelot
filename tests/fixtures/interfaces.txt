@@ -1,0 +1,26 @@
+Notifications
+GetCapabilities () (as)
+GetServerInformation () (ssss)
+Notify (susssasa{sv}i) (u)
+CloseNotification (u) ()
+NotificationClosed (uu) signal
+ActionInvoked (us) signal
+ActivationToken (us) signal
+Control1
+Focus (a{sv}) ()
+Next (a{sv}) ()
+Previous (a{sv}) ()
+Dismiss (a{sv}) ()
+DismissAll (a{sv}) (u)
+InvokeDefault (a{sv}) ()
+ShowActions (a{sv}) ()
+ToggleExpand (a{sv}) ()
+OpenPending () ()
+PurgePending (b) (t)
+Lock () (s)
+LockWithId (s) (s)
+CheckHold (s) (s)
+Unlock (s) ()
+GetStatus () (ta{sv})
+Reload () (asa{s(vv)})
+StatusChanged (t) signal

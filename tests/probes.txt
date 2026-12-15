@@ -27,3 +27,7 @@ test_evidence[unrun]
 test_evidence[stale]
 test_evidence[tampered]
 test_evidence[duplicate]
+test_offline_validation
+test_privacy_filters
+test_diagnostic_backpressure
+test_introspection

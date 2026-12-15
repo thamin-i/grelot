@@ -10,3 +10,10 @@ license-file.workspace = true
 [lints]
 workspace = true
 
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

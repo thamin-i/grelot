@@ -1,8 +1,20 @@
 # Grelot
 
 A notification daemon for i3 on X11, written in Rust. This early development
-build provides the workspace and test harness. It does not yet handle
-desktop notifications.
+build supports offline configuration checks. Desktop notification delivery
+is still in development.
+
+## Check your configuration
+
+Run `grelotctl config validate` to check `$XDG_CONFIG_HOME/grelot/config.toml`.
+With an unset, empty or relative config root, Grelot uses
+`$HOME/.config/grelot/config.toml`. Validation leaves the file untouched and
+works without a display or session bus.
+
+Success is silent and returns exit code 0. Missing, unreadable or invalid
+files return 8 with a diagnostic on stderr. Use `grelotctl --json config validate`
+for a single JSON result. The [sample](tests/fixtures/defaults.toml) shows
+the default settings.
 
 ## Build and test
 

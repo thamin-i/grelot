@@ -1,0 +1,116 @@
+# Grelot V1 · Default settings
+# ~/.config/grelot/config.toml when XDG_CONFIG_HOME is unset
+# Urgency-specific values take precedence over explicit global theme settings.
+[config]
+auto_reload = true
+reload_debounce_ms = 250
+
+[layout]
+output = "focused"
+position = "top-right"
+stack_order = "oldest-first"
+margin = 16
+gap = 10
+padding = 12
+icon_size = 32
+width_mode = "fixed"
+width = 420
+min_width = 240
+max_width = 420
+max_height = 320
+max_body_lines = 4
+expanded_max_height = 600
+max_visible_actions = 3
+
+[theme]
+background = "#20242b"
+text = "#e6e8eb"
+border = "#3a414b"
+accent = "#89b4fa"
+font = "sans-serif 10"
+corner_radius = 10
+border_width = 1
+
+[theme.urgency.low]
+accent = "#94a3b8"
+accent_width = 2
+show_urgency_label = false
+
+[theme.urgency.normal]
+accent_width = 4
+show_urgency_label = false
+
+[theme.urgency.critical]
+accent = "#f87171"
+border = "#f87171"
+accent_width = 6
+show_urgency_label = true
+
+[compatibility]
+stack_tags = true
+
+[progress]
+enabled = true
+height = 6
+corner_radius = 3
+show_percentage = true
+animate = true
+animation_duration_ms = 100
+
+[animation]
+enabled = true
+appear = "fade-slide"
+dismiss = "fade"
+appear_duration_ms = 150
+dismiss_duration_ms = 100
+reposition_duration_ms = 150
+expand_duration_ms = 150
+slide_distance = 12
+easing = "ease-out"
+
+[behavior]
+default_timeout_ms = 5000
+critical_respect_timeout = false
+fullscreen = "critical-only"
+pause_on_hover = "always"
+body_click_fallback = "expand"
+max_visible = 5
+icon_mode = "multi"
+
+[links]
+auto_detect = true
+confirmation = "conditional"
+on_open = "smart"
+allowed_schemes = ["https", "http"]
+
+[sound]
+mode = "sender"
+volume = 0.75
+on_replace = "changed"
+cooldown_ms = 2000
+low = ""
+normal = "message-new-instant"
+critical = "dialog-warning"
+
+[pending]
+persistent = false
+recovery = "summary"
+max_age_hours = 168
+max_saved_items = 1000
+
+[keyboard]
+default_target = "newest-focused"
+next = ["j", "Down"]
+previous = ["k", "Up"]
+next_control = ["Tab"]
+previous_control = ["Shift+Tab"]
+activate = ["Enter"]
+expand = ["Space"]
+dismiss = ["Delete"]
+exit = ["Escape"]
+
+[limits]
+max_notifications = 1000
+max_payload_memory_mib = 64
+reserved_critical_notifications = 10
+reserved_critical_memory_mib = 2

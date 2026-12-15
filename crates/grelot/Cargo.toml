@@ -15,16 +15,16 @@ grelot-core.workspace = true
 grelot-config.workspace = true
 grelot-protocol.workspace = true
 gio.workspace = true
+libc.workspace = true
+glib.workspace = true
 
 [dev-dependencies]
-glib.workspace = true
 gtk4.workspace = true
 cairo-rs.workspace = true
 pangocairo.workspace = true
 x11rb.workspace = true
 image.workspace = true
 resvg.workspace = true
-libc.workspace = true
 libpulse-binding.workspace = true
 symphonia.workspace = true
 rusqlite.workspace = true

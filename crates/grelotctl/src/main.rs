@@ -1,7 +1,24 @@
-//! M01 build target. Never register or activate a desktop service.
-#![forbid(unsafe_code)]
+#[path = "../../../support/streams.rs"]
+mod streams;
+use grelotctl::{Category, Failure, Success, guarded};
+use std::{ffi::OsStr, process::ExitCode};
 
-fn main() -> std::process::ExitCode {
-    eprintln!("grelotctl: development build (M01), no commands available");
-    std::process::ExitCode::FAILURE
+fn main() -> ExitCode {
+    // SAFETY: first operation in the process, before any worker or bus setup.
+    let Ok((mut out, mut err)) = (unsafe { streams::isolate() }) else {
+        return ExitCode::FAILURE;
+    };
+    let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let n = args.len();
+    args.retain(|a| a != "--json");
+    let json = n != args.len();
+    let output = guarded(json, || {
+        if n - args.len() > 1 || args != [OsStr::new("config"), OsStr::new("validate")] {
+            return Err(Failure::Local(Category::Usage));
+        }
+        grelot_config::load(grelot_config::current_config().as_deref())
+            .map(|_| Success::Done)
+            .map_err(Failure::Config)
+    });
+    ExitCode::from(output.write(&mut out, &mut err))
 }
