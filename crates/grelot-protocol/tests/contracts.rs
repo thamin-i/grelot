@@ -373,3 +373,30 @@ fn complete_unique_action_pairs() {
         [("default", "Ouvrir"), ("x", "A")]
     );
 }
+
+#[test]
+fn stacking_tag_aliases_skip_invalid_values_and_commit_to_the_first_usable_value() {
+    let keys = [
+        "synchronous",
+        "private-synchronous",
+        "x-canonical-private-synchronous",
+        "x-dunst-stack-tag",
+    ];
+    for index in 0..keys.len() {
+        let hints = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| {
+                let value = match i.cmp(&index) {
+                    std::cmp::Ordering::Less if i % 2 == 0 => 5u32.to_variant(),
+                    std::cmp::Ordering::Less => "".to_variant(),
+                    std::cmp::Ordering::Equal => "selected-even-if-unmatched".to_variant(),
+                    std::cmp::Ordering::Greater => "another-live-tag".to_variant(),
+                };
+                (key.to_string(), value)
+            })
+            .collect();
+        let notice = notification(&notify(hints, 0));
+        assert_eq!(notice.hints.stack_tag(), Some("selected-even-if-unmatched"));
+    }
+}
