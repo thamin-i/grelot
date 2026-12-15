@@ -1,13 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 128 128"
-     role="img" aria-labelledby="symbolic-title">
-  <title id="symbolic-title">Grelot</title>
-  <g fill="currentColor">
-    <g transform="translate(5 5) scale(.94) rotate(-20 58 72)">
-      <path fill-rule="evenodd"
-            d="M8 60Q13 35 40 24V18a18 18 0 0 1 36 0v6Q103 35 108 60Q58 73 8 60Z
-               M51 21V18a7 7 0 0 1 14 0v3Z"/>
-      <path d="M5 70Q58 84 111 70C111 99 90 121 63 123V108a11 11 0 1 0-10 0v15C26 121 5 99 5 70Z"/>
-    </g>
-    <path d="M76 17l3-9m15 15 9-12m5 25 11-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="12"/>
+     role="img" aria-labelledby="title">
+  <title id="title">Grelot</title>
+  <g transform="rotate(-30 64 68)" fill="currentColor">
+    <path fill-rule="evenodd"
+          d="M12.62 62a2 2 0 0 1-1.98-2.31A54 54 0 0 1 46 17.09a18 18 0 0 1 36 0 54 54 0 0 1 35.36 42.6 2 2 0 0 1-1.98 2.31Z
+             M55 14.76a9.04 9.04 0 0 1 18 0 54 54 0 0 0-18 0Z"/>
+    <path d="M12.62 74h102.76a2 2 0 0 1 1.98 2.31 54 54 0 0 1-45.05 45.05 2 2 0 0 1-2.31-1.98v-12.99a12 12 0 1 0-12 0v12.99a2 2 0 0 1-2.31 1.98 54 54 0 0 1-45.05-45.05A2 2 0 0 1 12.62 74Z"/>
   </g>
 </svg>
