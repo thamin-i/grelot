@@ -98,12 +98,18 @@ impl Engine {
         notice.output = self.outputs.resolve(notice.output);
         let serial = self.serial();
         let revision = Revision { id, serial };
-        let inherit_slot = predecessor.is_some_and(|id| {
+        let inherited = predecessor.and_then(|id| {
             let item = &self.items[&id];
-            item.view.is_some() && item.notice.output == notice.output
+            item.view.filter(|_| item.notice.output == notice.output)
         });
         if let Some(old) = predecessor {
             self.close(old, Reason::Superseded, effects);
+        }
+        if let Some(view) = inherited {
+            effects.push(Effect::InheritSlot {
+                revision,
+                previous: view,
+            });
         }
         self.cancel_timer(id);
         let old = self.items.remove(&id);
@@ -158,7 +164,7 @@ impl Engine {
                 original_timestamp,
                 owner: Some(sender),
                 notice,
-                state: if replacing.is_some() || inherit_slot {
+                state: if replacing.is_some() || inherited.is_some() {
                     State::Visible
                 } else {
                     State::Waiting

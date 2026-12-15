@@ -19,7 +19,7 @@ find crates support experiments tests scripts m01env -type f ! -name '*.pyc' -pr
 for package in gtk4 glib-2.0 gio-2.0 cairo pangocairo sqlite3 libpulse libseccomp; do
     echo "$package $(pkg-config --modversion "$package")"
 done
-dpkg-query -W python3-pytest python3-dbus-next xvfb dbus-daemon pulseaudio pipewire-pulse wireplumber libsqlite3-0
+dpkg-query -W python3-pytest python3-dbus-next xvfb xcompmgr dbus-daemon pulseaudio pipewire-pulse wireplumber libsqlite3-0
 cargo fmt --all -- --check
 python3 scripts/boundaries.py
 cargo build --locked -p grelotctl

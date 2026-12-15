@@ -1,8 +1,10 @@
 # ![Grelot](assets/banner.svg)
 
 A notification daemon for i3 on X11, written in Rust. This early development
-build displays passive plain-text toasts on one X11 output. Right-click a
-toast to dismiss it.
+build displays passive toasts on X11. It uses RandR to place a stack on each
+monitor and respects local dock reservations. Toasts support body markup,
+web links, sender actions, expansion and progress. Right-click a toast to
+dismiss it.
 
 ## Run the development build
 
@@ -20,7 +22,7 @@ notification ID in a JSON object.
 Grelot requires both session-bus names to be available. The development
 Control1 name is `io.github.grelot_development.Grelot.Control1`. Set
 `GRELOT_CONTROL_OWNER` at build time to change its owner component.
-The current build advertises plain-text body support.
+The current build advertises body text, markup, hyperlinks and sender actions.
 
 For optional activation, use the standard D-Bus service template under
 `support/dbus/`. Substitute a correctly quoted absolute path to the

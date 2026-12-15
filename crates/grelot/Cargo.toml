@@ -20,6 +20,8 @@ glib.workspace = true
 cairo-rs.workspace = true
 pangocairo.workspace = true
 x11rb.workspace = true
+roxmltree.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 gtk4.workspace = true
@@ -28,8 +30,6 @@ resvg.workspace = true
 libpulse-binding.workspace = true
 symphonia.workspace = true
 rusqlite.workspace = true
-roxmltree.workspace = true
-url.workspace = true
 
 [[example]]
 name = "contexts"

@@ -1,6 +1,8 @@
 use super::{
-    Draw, Input, OUTPUT, Stop, Toast,
+    Decoration, Draw, Input, Stop, Toast,
     channel::{Inbox, Port},
+    content,
+    geometry::Desktop,
     id,
 };
 use crate::diagnostics::Event;
@@ -55,6 +57,34 @@ struct Service {
     mapped: BTreeSet<core::Id>,
     closed: VecDeque<Closing>,
     deadline: Option<Source>,
+    settings: Arc<config::Settings>,
+    desktop: Desktop,
+    fit: BTreeMap<core::Output, usize>,
+    decorations: BTreeMap<core::Revision, Decoration>,
+    parsed: BTreeMap<core::Revision, Arc<content::Content>>,
+    parsing: BTreeSet<core::Revision>,
+    parse_work: std::sync::mpsc::SyncSender<ParseJob>,
+    empty_frames: Arc<content::Frames>,
+    launches: BTreeMap<core::Id, (core::View, gio::Cancellable)>,
+}
+
+struct ParseJob {
+    revision: core::Revision,
+    text: String,
+    truncated: bool,
+    reply: super::channel::Permit<Input>,
+}
+fn content_worker(detect: bool) -> std::sync::mpsc::SyncSender<ParseJob> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<ParseJob>(16);
+    std::thread::spawn(move || {
+        while let Ok(job) = rx.recv() {
+            let model = content::parse(&job.text, job.truncated, detect);
+            if !job.reply.send(Input::Parsed(job.revision, Arc::new(model))) {
+                break;
+            }
+        }
+    });
+    tx
 }
 
 fn clock() -> u64 {
@@ -111,8 +141,8 @@ pub(super) struct Link {
 
 pub(super) fn run(
     context: &MainContext,
-    settings: config::Settings,
-    slots: usize,
+    settings: Arc<config::Settings>,
+    desktop: Desktop,
     link: Link,
     stop: Stop,
 ) -> Result<(), Event> {
@@ -127,7 +157,7 @@ pub(super) fn run(
     )
     .map_err(|_| Event::BusUnavailable)?;
     connection.set_exit_on_close(false);
-    let result = serve(context, settings, slots, link, stop.clone(), &connection);
+    let result = serve(context, settings, desktop, link, stop.clone(), &connection);
     stop.request();
     flush(context, &connection);
     let _ = connection.close_sync(gio::Cancellable::NONE);
@@ -165,8 +195,8 @@ fn flush(context: &MainContext, connection: &DBusConnection) {
 
 fn serve(
     context: &MainContext,
-    settings: config::Settings,
-    slots: usize,
+    settings: Arc<config::Settings>,
+    desktop: Desktop,
     link: Link,
     stop: Stop,
     connection: &DBusConnection,
@@ -188,20 +218,12 @@ fn serve(
         .ok()
         .and_then(|node| node.lookup_interface(&control_name))
         .ok_or(Event::BusUnavailable)?;
+    let fit = BTreeMap::new();
     let engine = core::Engine::new(
         lifecycle_settings(&settings),
-        core::Outputs {
-            active: BTreeMap::from([(
-                OUTPUT,
-                core::OutputInfo {
-                    slots,
-                    fullscreen: false,
-                },
-            )]),
-            focused: Some(OUTPUT),
-            fallback: Some(OUTPUT),
-        },
+        desktop.outputs(&fit, settings.behavior.max_visible as usize),
     );
+    let parse_work = content_worker(settings.links.auto_detect);
     let state = Rc::new(RefCell::new(Service {
         connection: connection.clone(),
         endpoint,
@@ -220,6 +242,15 @@ fn serve(
         mapped: BTreeSet::new(),
         closed: VecDeque::new(),
         deadline: None,
+        settings,
+        desktop,
+        fit,
+        decorations: BTreeMap::new(),
+        parsed: BTreeMap::new(),
+        parsing: BTreeSet::new(),
+        parse_work,
+        empty_frames: Arc::default(),
+        launches: BTreeMap::new(),
     }));
     let weak = Rc::downgrade(&state);
     let notification_object = connection
@@ -291,6 +322,9 @@ fn serve(
         stop.service.run();
     }
     incoming.destroy();
+    for (_, cancel) in state.borrow().launches.values() {
+        cancel.cancel();
+    }
     if let Some(source) = state.borrow_mut().deadline.take() {
         source.destroy();
     }
@@ -331,7 +365,12 @@ impl Service {
         match request {
             wire::Request::GetCapabilities => {
                 invocation.return_value(Some(
-                    &wire::Reply::Capabilities(vec!["body".into()]).encode(),
+                    &wire::Reply::Capabilities(
+                        ["actions", "body", "body-markup", "body-hyperlinks"]
+                            .map(String::from)
+                            .into(),
+                    )
+                    .encode(),
                 ));
             }
             wire::Request::GetServerInformation => {
@@ -368,7 +407,11 @@ impl Service {
                 }
                 let cached = service.owners.get(sender).copied();
                 let owner = cached.unwrap_or(service.next_owner);
-                let notice = notice(*n);
+                let output = service
+                    .desktop
+                    .route(&service.settings.layout.output, n.hints.coordinates());
+                let decoration = decorations(&n);
+                let notice = notice(*n, output);
                 let result = service.engine.step(
                     clock(),
                     core::Event::Notify {
@@ -379,13 +422,16 @@ impl Service {
                         wall_timestamp: timestamp(),
                     },
                 );
-                if cached.is_none()
-                    && result
-                        .iter()
-                        .any(|e| matches!(e, core::Effect::Reply(_, Ok(core::Reply::Accepted(_)))))
-                {
-                    service.owners.insert(sender.into(), owner);
-                    service.next_owner = owner.checked_add(1).expect("sender serial exhausted");
+                if let Some(revision) = result.iter().find_map(|effect| match effect {
+                    core::Effect::Reply(_, Ok(core::Reply::Accepted(revision))) => Some(*revision),
+                    _ => None,
+                }) {
+                    if cached.is_none() {
+                        service.owners.insert(sender.into(), owner);
+                        service.next_owner = owner.checked_add(1).expect("sender serial exhausted");
+                    }
+                    service.decorations.insert(revision, decoration);
+                    service.invalidate_frame();
                 }
                 drop(service);
                 Self::consume(state, result, Some(invocation));
@@ -419,6 +465,9 @@ impl Service {
         let mut service = state.borrow_mut();
         let owner = service.owners.remove(name);
         service.closed.retain(|pending| pending.destination != name);
+        if owner.is_some() {
+            service.invalidate_frame();
+        }
         drop(service);
         if let Some(owner) = owner {
             Self::transition(state, core::Event::Disconnect(owner), None);
@@ -427,24 +476,253 @@ impl Service {
         }
     }
 
+    fn invalidate_frame(&mut self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.dirty = true;
+    }
+
     fn input(state: &Shared, input: Input) {
         match input {
-            Input::Drawn(views) => {
-                {
+            Input::Drawn {
+                epoch,
+                views,
+                mounted,
+                fit,
+                completes,
+                closed_menus,
+            } => {
+                let outputs = {
                     let mut s = state.borrow_mut();
-                    s.mapped = views.iter().map(|view| id(*view)).collect();
-                    s.flight = None;
+                    s.mapped = mounted.into_iter().collect();
+                    if completes {
+                        s.flight = None;
+                    }
+                    if !fit.is_empty() && epoch == s.epoch.load(Ordering::Acquire) && s.fit != fit {
+                        s.fit = fit;
+                        Some(
+                            s.desktop
+                                .outputs(&s.fit, s.settings.behavior.max_visible as usize),
+                        )
+                    } else {
+                        None
+                    }
+                };
+                if let Some(outputs) = outputs {
+                    let effects = state
+                        .borrow_mut()
+                        .engine
+                        .step(clock(), core::Event::Outputs(outputs));
+                    Self::consume(state, effects, None);
+                }
+                for view in closed_menus {
+                    let effects = state.borrow_mut().engine.step(
+                        clock(),
+                        core::Event::Pause {
+                            view,
+                            reason: core::Pause::Menu,
+                            active: false,
+                        },
+                    );
+                    Self::consume(state, effects, None);
                 }
                 for view in views {
-                    let output = state
+                    let effects = state
                         .borrow_mut()
                         .engine
                         .step(clock(), core::Event::Presented(view));
-                    Self::consume(state, output, None);
+                    Self::consume(state, effects, None);
                 }
                 Self::drive(state);
             }
+            Input::Desktop(desktop) => {
+                let outputs = {
+                    let mut s = state.borrow_mut();
+                    if s.desktop.monitors != desktop.monitors {
+                        s.fit.clear();
+                        s.invalidate_frame();
+                    }
+                    s.desktop = desktop;
+                    s.desktop
+                        .outputs(&s.fit, s.settings.behavior.max_visible as usize)
+                };
+                Self::transition(state, core::Event::Outputs(outputs), None);
+            }
+            Input::Parsed(revision, content) => {
+                let mut s = state.borrow_mut();
+                s.parsing.remove(&revision);
+                if s.engine
+                    .item(revision.id)
+                    .is_some_and(|item| item.revision() == revision)
+                {
+                    s.parsed.insert(revision, content);
+                    s.dirty = true;
+                }
+                drop(s);
+                Self::drive(state);
+            }
             Input::Dismiss(view) => Self::transition(state, core::Event::DismissView(view), None),
+            Input::Pause {
+                view,
+                reason,
+                active,
+            } => Self::transition(
+                state,
+                core::Event::Pause {
+                    view,
+                    reason,
+                    active,
+                },
+                None,
+            ),
+            Input::Action { view, key, token } => Self::transition(
+                state,
+                core::Event::Action {
+                    source: core::ActionSource::Toast(view),
+                    key,
+                    token,
+                },
+                None,
+            ),
+            Input::OpenLink { view, index } => Self::open_link(state, view, index),
+        }
+    }
+
+    fn open_link(state: &Shared, view: core::View, index: usize) {
+        let uri = {
+            let s = state.borrow();
+            s.engine
+                .item(id(view))
+                .filter(|item| item.view() == Some(view) && item.confirmed() && !s.engine.locked())
+                .and_then(|_| s.parsed.get(&view.revision))
+                .and_then(|body| body.links.get(index))
+                .and_then(|link| link.url.as_ref())
+                .filter(|url| content::permitted(url, &s.settings.links.allowed_schemes))
+                .map(ToString::to_string)
+        };
+        let Some(uri) = uri else {
+            Self::transition(
+                state,
+                core::Event::Pause {
+                    view,
+                    reason: core::Pause::Menu,
+                    active: false,
+                },
+                None,
+            );
+            return;
+        };
+        let cancel = gio::Cancellable::new();
+        {
+            let mut s = state.borrow_mut();
+            if s.launches.contains_key(&id(view)) {
+                return;
+            }
+            if s.launches.len() >= 32 {
+                drop(s);
+                Self::transition(
+                    state,
+                    core::Event::Pause {
+                        view,
+                        reason: core::Pause::Menu,
+                        active: false,
+                    },
+                    None,
+                );
+                return;
+            }
+            s.launches.insert(id(view), (view, cancel.clone()));
+        }
+        Self::transition(
+            state,
+            core::Event::Pause {
+                view,
+                reason: core::Pause::Menu,
+                active: true,
+            },
+            None,
+        );
+        let weak = Rc::downgrade(state);
+        gio::AppInfo::launch_default_for_uri_async(
+            &uri,
+            None::<&gio::AppLaunchContext>,
+            Some(&cancel),
+            move |result| {
+                if let Some(state) = weak.upgrade() {
+                    Self::link_finished(&state, view, result.is_ok());
+                }
+            },
+        );
+    }
+
+    fn link_finished(state: &Shared, view: core::View, succeeded: bool) {
+        let close =
+            {
+                let mut s = state.borrow_mut();
+                if s.launches
+                    .get(&id(view))
+                    .is_none_or(|(current, _)| *current != view)
+                {
+                    return;
+                }
+                s.launches.remove(&id(view));
+                if s.stop.requested() {
+                    return;
+                }
+                let Some(item) = s.engine.item(id(view)).filter(|item| {
+                    item.view() == Some(view) && item.confirmed() && !s.engine.locked()
+                }) else {
+                    return;
+                };
+                if !succeeded {
+                    s.stop.log.report(Event::LinkLaunchFailed);
+                }
+                let usable = s.parsed.get(&view.revision).map_or(0, |model| {
+                    model
+                        .links
+                        .iter()
+                        .filter(|link| {
+                            link.url.as_ref().is_some_and(|url| {
+                                content::permitted(url, &s.settings.links.allowed_schemes)
+                            })
+                        })
+                        .count()
+                });
+                succeeded
+                    && content::close_after_open(
+                        s.settings.links.on_open,
+                        item.notice().resident,
+                        item.owner().is_some() && !item.notice().actions.is_empty(),
+                        usable,
+                    )
+            };
+        let event = if close {
+            core::Event::DismissView(view)
+        } else {
+            core::Event::Pause {
+                view,
+                reason: core::Pause::Menu,
+                active: false,
+            }
+        };
+        Self::transition(state, event, None);
+    }
+
+    fn signal(&self, recipient: core::Sender, signal: wire::Signal) {
+        if let Some((destination, _)) = self.owners.iter().find(|(_, owner)| **owner == recipient) {
+            let (member, body) = signal.encode();
+            if self
+                .connection
+                .emit_signal(
+                    Some(destination),
+                    wire::PATH,
+                    wire::NAME,
+                    member,
+                    Some(&body),
+                )
+                .is_err()
+            {
+                self.stop.fail(Event::BusUnavailable);
+            }
         }
     }
 
@@ -498,16 +776,28 @@ impl Service {
                 core::Effect::Show { .. }
                 | core::Effect::Hide(_)
                 | core::Effect::Restack { .. } => {
-                    let mut s = state.borrow_mut();
-                    s.epoch.fetch_add(1, Ordering::AcqRel);
-                    s.dirty = true;
+                    state.borrow_mut().invalidate_frame();
                 }
+                core::Effect::InheritSlot { revision, previous } => {
+                    if let Some(d) = state.borrow_mut().decorations.get_mut(&revision) {
+                        d.previous_slot = Some(previous);
+                    }
+                }
+                core::Effect::ActivationToken {
+                    recipient,
+                    id,
+                    token,
+                } => state
+                    .borrow()
+                    .signal(recipient, wire::Signal::ActivationToken(id.get(), token)),
+                core::Effect::ActionInvoked { recipient, id, key } => state
+                    .borrow()
+                    .signal(recipient, wire::Signal::ActionInvoked(id.get(), key)),
                 core::Effect::Deadline(next) => Self::deadline(state, next),
                 core::Effect::CapacityWarning => {
                     state.borrow().stop.log.report(Event::CapacityWarning)
                 }
-                // M04 delivers text. Media, audio, control and persistence
-                // effects become operational in their own milestones.
+                // Media and persistence effects have their own integration phases.
                 _ => {}
             }
         }
@@ -548,6 +838,20 @@ impl Service {
                 return;
             }
         }
+        let current_views: BTreeSet<_> = s
+            .engine
+            .items()
+            .filter_map(core::Item::view)
+            .map(|view| view.generation)
+            .collect();
+        s.launches.retain(|_, (view, cancel)| {
+            if current_views.contains(&view.generation) {
+                true
+            } else {
+                cancel.cancel();
+                false
+            }
+        });
         let live_owners: BTreeSet<_> = s.engine.items().filter_map(core::Item::owner).collect();
         s.owners.retain(|_, owner| live_owners.contains(owner));
 
@@ -560,23 +864,86 @@ impl Service {
         let Some(frame) = s.frames.reserve(false) else {
             return;
         };
-        let toasts: Vec<_> = s
-            .engine
-            .stack(OUTPUT)
-            .iter()
-            .map(|&view| {
-                let item = s.engine.item(id(view)).unwrap();
+        let live: BTreeSet<_> = s.engine.items().map(core::Item::revision).collect();
+        s.decorations.retain(|revision, _| live.contains(revision));
+        s.parsed.retain(|revision, _| live.contains(revision));
+        let max = s.settings.behavior.max_visible as usize;
+        let mut candidates = Vec::new();
+        for monitor in &s.desktop.monitors {
+            let assigned = s.engine.stack(monitor.id);
+            candidates.extend(assigned.iter().map(|view| view.revision));
+            let mut queue: Vec<_> = s
+                .engine
+                .items()
+                .filter(|item| {
+                    item.notice().output == monitor.id
+                        && item.view().is_none()
+                        && item.state() == core::State::Waiting
+                })
+                .collect();
+            queue.sort_by_key(|item| {
+                (
+                    item.notice().urgency != core::Urgency::Critical,
+                    item.arrival(),
+                )
+            });
+            candidates.extend(queue.into_iter().take(max).map(core::Item::revision));
+        }
+        let mut awaiting = false;
+        for revision in &candidates {
+            if s.parsed.contains_key(revision) {
+                continue;
+            }
+            awaiting = true;
+            if s.parsing.contains(revision) {
+                continue;
+            }
+            let Some(reply) = s.completions.reserve(true) else {
+                break;
+            };
+            let full = &s.engine.item(revision.id).unwrap().notice().body;
+            let text = content::prefix(full, content::MAX_BODY).to_owned();
+            let truncated = text.len() != full.len();
+            if s.parse_work
+                .try_send(ParseJob {
+                    revision: *revision,
+                    text,
+                    truncated,
+                    reply,
+                })
+                .is_err()
+            {
+                break;
+            }
+            s.parsing.insert(*revision);
+        }
+        if awaiting {
+            return;
+        }
+        let toasts: Vec<_> = candidates
+            .into_iter()
+            .map(|revision| {
+                let item = s.engine.item(revision.id).unwrap();
                 let n = item.notice();
+                let media = s.decorations.get(&revision).cloned().unwrap_or_default();
                 Toast {
-                    view,
+                    view: item.view(),
+                    revision,
                     lifetime: item.arrival(),
+                    output: n.output,
                     app: display_text(&n.app_name),
                     summary: display_text(&n.summary),
-                    body: display_text(&n.body),
+                    content: s.parsed[&revision].clone(),
+                    urgency: n.urgency,
+                    connected: item.owner().is_some(),
+                    actions: n.actions.clone(),
+                    progress: media.progress,
+                    media,
+                    frames: s.empty_frames.clone(),
                 }
             })
             .collect();
-        s.flight = Some(toasts.iter().map(|t| id(t.view)).collect());
+        s.flight = Some(toasts.iter().filter_map(|t| t.view.map(id)).collect());
         s.dirty = false;
         if !frame.send(Draw {
             toasts,
@@ -630,7 +997,31 @@ fn display_text(text: &str) -> String {
     text[..end].to_owned()
 }
 
-fn notice(n: wire::Notification) -> core::Notice {
+fn decorations(n: &wire::Notification) -> Decoration {
+    Decoration {
+        progress: n.hints.progress(),
+        main: [
+            n.hints.image_path.as_deref(),
+            n.hints.legacy_image_path.as_deref(),
+            Some(n.app_icon.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|path| content::local_image(path, true))
+        .collect(),
+        action_icons: n.hints.action_icons.unwrap_or(false),
+        previous_slot: None,
+    }
+}
+
+fn notice(n: wire::Notification, output: core::Output) -> core::Notice {
+    let actions = n
+        .action_pairs()
+        .map(|(key, label)| core::Action {
+            key: key.into(),
+            label: label.into(),
+        })
+        .collect();
     let tag = n.hints.stack_tag().map(str::to_owned);
     let urgency = match n.hints.urgency() {
         wire::Urgency::Low => core::Urgency::Low,
@@ -643,12 +1034,12 @@ fn notice(n: wire::Notification) -> core::Notice {
         body: n.body,
         category: n.hints.category,
         tag,
-        actions: Vec::new(),
+        actions,
         urgency,
         resident: n.hints.resident.unwrap_or(false),
         transient: n.hints.transient.unwrap_or(false),
         timeout: n.expire_timeout,
-        output: OUTPUT,
+        output,
         image: None,
         adapter_bytes: 0,
     }
@@ -659,6 +1050,11 @@ fn lifecycle_settings(s: &config::Settings) -> core::Settings {
         default_timeout: s.behavior.default_timeout_ms as u32,
         critical_respect_timeout: s.behavior.critical_respect_timeout,
         stack_tags: s.compatibility.stack_tags,
+        hover: match s.behavior.pause_on_hover {
+            config::Hover::Always => core::Hover::Always,
+            config::Hover::DefaultOnly => core::Hover::DefaultOnly,
+            config::Hover::Never => core::Hover::Never,
+        },
         max_visible: s.behavior.max_visible as usize,
         stack: match s.layout.stack_order {
             config::Order::Oldest => core::Stack::OldestFirst,
@@ -826,6 +1222,45 @@ mod tests {
                 for _ in 0..200 {
                     let state = weak.upgrade()?;
                     if state.borrow().mapped.contains(&id) {
+                        let previous = state.borrow().engine.item(id)?.view()?;
+                        {
+                            let mut service = state.borrow_mut();
+                            // Simulate a delayed successful handler response for
+                            // the current view across an independent replace.
+                            service
+                                .launches
+                                .insert(id, (previous, gio::Cancellable::new()));
+                        }
+                        let (method, params) =
+                            wire::Request::Notify(Box::new(wire::Notification {
+                                replaces_id: id.get(),
+                                summary: "Current revision".into(),
+                                expire_timeout: 0,
+                                ..Default::default()
+                            }))
+                            .encode();
+                        bus.call_future(
+                            Some(wire::NAME),
+                            wire::PATH,
+                            wire::NAME,
+                            method,
+                            Some(&params),
+                            None,
+                            DBusCallFlags::NO_AUTO_START,
+                            1000,
+                        )
+                        .await
+                        .ok()?;
+                        let before = state.borrow().engine.item(id)?.revision();
+                        Service::link_finished(&state, previous, true);
+                        if state.borrow().engine.item(id)?.revision() != before
+                            || before == previous.revision
+                        {
+                            return None;
+                        }
+                        println!(
+                            "STALE_LINK successful_obsolete_completion_preserved_current_id=true"
+                        );
                         VERIFIED.store(target, Ordering::Release);
                         bus.call_future(
                             Some(BUS),

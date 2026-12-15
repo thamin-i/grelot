@@ -373,6 +373,10 @@ pub enum Effect {
         replacing: Option<View>,
     },
     Hide(View),
+    InheritSlot {
+        revision: Revision,
+        previous: View,
+    },
     Restack {
         output: Output,
         views: Vec<View>,

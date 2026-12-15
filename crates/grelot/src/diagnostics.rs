@@ -47,6 +47,7 @@ pub enum Event {
     NamesUnavailable,
     ChannelFailure,
     CapacityWarning,
+    LinkLaunchFailed,
     Panic,
     ConfigFallback(grelot_config::Problem),
     Failure(Fault),
@@ -166,6 +167,9 @@ impl<W: Write> Worker<W> {
             }
             Event::ChannelFailure => {
                 self.line("ERROR runtime channel_failed Presentation channel unavailable.")
+            }
+            Event::LinkLaunchFailed => {
+                self.line("WARN links launch_failed Unable to open the link.")
             }
             Event::CapacityWarning => {
                 self.line("WARN lifecycle capacity Notification capacity exceeded.")

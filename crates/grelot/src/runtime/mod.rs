@@ -1,5 +1,10 @@
 //! The main context owns X11. A separate service context owns the bus and engine.
 mod channel;
+mod content;
+mod discover;
+mod geometry;
+mod layout;
+mod motion;
 mod service;
 mod x11;
 
@@ -7,7 +12,8 @@ use crate::diagnostics::{Event, Sink};
 use gio::prelude::SocketExt;
 use glib::{ControlFlow, MainContext, MainLoop, Priority};
 use grelot_config::Settings;
-use grelot_core::{Id, View};
+use grelot_core::{Action, Id, Output, Pause, Revision, Urgency, View};
+use std::collections::BTreeMap;
 use std::{
     cell::RefCell,
     os::fd::OwnedFd,
@@ -18,15 +24,28 @@ use std::{
     },
 };
 
-pub(super) const OUTPUT: u64 = 1;
-
+#[derive(Clone, Debug, Default)]
+struct Decoration {
+    progress: Option<i32>,
+    main: Vec<content::MediaSource>,
+    action_icons: bool,
+    previous_slot: Option<View>,
+}
 #[derive(Clone)]
 struct Toast {
-    view: View,
+    view: Option<View>,
+    revision: Revision,
     lifetime: u64,
+    output: Output,
     app: String,
     summary: String,
-    body: String,
+    content: Arc<content::Content>,
+    urgency: Urgency,
+    connected: bool,
+    actions: Vec<Action>,
+    progress: Option<i32>,
+    media: Decoration,
+    frames: Arc<content::Frames>,
 }
 struct Draw {
     toasts: Vec<Toast>,
@@ -34,10 +53,32 @@ struct Draw {
     reply: channel::Permit<Input>,
 }
 enum Input {
-    Drawn(Vec<View>),
+    Drawn {
+        epoch: u64,
+        views: Vec<View>,
+        mounted: Vec<Id>,
+        fit: BTreeMap<Output, usize>,
+        completes: bool,
+        closed_menus: Vec<View>,
+    },
     Dismiss(View),
+    Pause {
+        view: View,
+        reason: Pause,
+        active: bool,
+    },
+    Action {
+        view: View,
+        key: String,
+        token: Option<String>,
+    },
+    OpenLink {
+        view: View,
+        index: usize,
+    },
+    Desktop(geometry::Desktop),
+    Parsed(Revision, Arc<content::Content>),
 }
-
 #[derive(Clone)]
 struct Stop {
     requested: Arc<AtomicBool>,
@@ -80,7 +121,8 @@ impl Stop {
 }
 
 pub fn run(settings: Settings, log: Sink) -> bool {
-    let Ok(Ok(display)) = std::panic::catch_unwind(|| x11::Display::open(&settings.layout)) else {
+    let settings = Arc::new(settings);
+    let Ok(Ok(display)) = std::panic::catch_unwind(|| x11::Display::open(settings.clone())) else {
         log.report(Event::DisplayUnavailable);
         return false;
     };
@@ -88,7 +130,7 @@ pub fn run(settings: Settings, log: Sink) -> bool {
         log.report(Event::DisplayUnavailable);
         return false;
     };
-    let slots = display.slots();
+    let desktop = display.desktop().clone();
     let ui = MainContext::default();
     let service = MainContext::new();
     let stop = Stop {
@@ -109,8 +151,13 @@ pub fn run(settings: Settings, log: Sink) -> bool {
     };
     let display = Rc::new(RefCell::new(display));
     let epoch = Arc::new(AtomicU64::new(0));
-    let (x_events, event_source) =
-        x11::Events::attach(&ui, display.clone(), incoming.clone(), stop.clone());
+    let (x_events, event_source) = x11::Events::attach(
+        &ui,
+        display.clone(),
+        incoming.clone(),
+        epoch.clone(),
+        stop.clone(),
+    );
     let draw_source = draws.attach(&ui, {
         let display = display.clone();
         let stop = stop.clone();
@@ -120,15 +167,16 @@ pub fn run(settings: Settings, log: Sink) -> bool {
             if stop.requested() {
                 return;
             }
-            let result = display.borrow_mut().draw(&draw.toasts, || {
+            let result = display.borrow_mut().draw(draw.epoch, &draw.toasts, || {
                 epoch.load(Ordering::Acquire) == draw.epoch && !stop.requested()
             });
             match result {
-                Ok(views) => {
-                    if !draw.reply.send(Input::Drawn(views)) {
+                Ok(result) => {
+                    if !draw.reply.send(result) {
                         stop.fail(Event::ChannelFailure);
                     }
                     x_events.schedule();
+                    x_events.animate();
                 }
                 Err(_) if !stop.requested() => stop.fail(Event::DisplayUnavailable),
                 Err(_) => {}
@@ -157,7 +205,7 @@ pub fn run(settings: Settings, log: Sink) -> bool {
                 service::run(
                     &service,
                     settings,
-                    slots,
+                    desktop,
                     service::Link {
                         frames: outgoing,
                         completions: incoming,

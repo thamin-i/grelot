@@ -156,10 +156,17 @@ def private_bus(tmp, env, activation=False):
 
 class X11:
     """Small Xlib client for server grabs, keyboard input and pixel observation."""
-    def __init__(self):
+    def __init__(self, display=None):
         self.x=ctypes.CDLL("libX11.so.6")
         types={
             "XOpenDisplay":(ctypes.c_void_p,[ctypes.c_char_p]),
+            "XInternAtom":(ctypes.c_ulong,[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_int]),
+            "XGetSelectionOwner":(ctypes.c_ulong,[ctypes.c_void_p,ctypes.c_ulong]),
+            "XConvertSelection":(ctypes.c_int,[ctypes.c_void_p,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong]),
+            "XGetWindowProperty":(ctypes.c_int,[ctypes.c_void_p,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_long,ctypes.c_long,
+                                            ctypes.c_int,ctypes.c_ulong,ctypes.POINTER(ctypes.c_ulong),ctypes.POINTER(ctypes.c_int),
+                                            ctypes.POINTER(ctypes.c_ulong),ctypes.POINTER(ctypes.c_ulong),ctypes.POINTER(ctypes.c_void_p)]),
+            "XFree":(ctypes.c_int,[ctypes.c_void_p]),
             "XCloseDisplay":(ctypes.c_int,[ctypes.c_void_p]),
             "XDefaultRootWindow":(ctypes.c_ulong,[ctypes.c_void_p]),
             "XGrabServer":(ctypes.c_int,[ctypes.c_void_p]),
@@ -180,7 +187,7 @@ class X11:
             f=getattr(self.x,name)
             f.restype=result
             f.argtypes=args
-        self.display=self.x.XOpenDisplay(None)
+        self.display=self.x.XOpenDisplay(display.encode() if display else None)
         assert self.display
         # A window can disappear between XGetWindowAttributes and XGetImage.
         error_handler=ctypes.CFUNCTYPE(ctypes.c_int,ctypes.c_void_p,ctypes.c_void_p)
@@ -193,6 +200,31 @@ class X11:
     def __exit__(self, *_):
         self.x.XCloseDisplay(self.display)
         self.x.XSetErrorHandler(self.prior_error)
+
+    def selection(self,name):
+        return self.x.XGetSelectionOwner(self.display,self.x.XInternAtom(self.display,name.encode(),0))
+
+    def clipboard(self):
+        atom=lambda name:self.x.XInternAtom(self.display,name,0)
+        root=self.x.XDefaultRootWindow(self.display)
+        request=self.x.XCreateSimpleWindow(self.display,root,0,0,1,1,0,0,0)
+        selected,target,property_=(atom(name) for name in (b"CLIPBOARD",b"UTF8_STRING",b"GRELOT_FIXTURE_CLIPBOARD"))
+        self.x.XConvertSelection(self.display,selected,target,property_,request,0)
+        self.x.XSync(self.display,0)
+
+        def data():
+            actual=ctypes.c_ulong()
+            fmt=ctypes.c_int()
+            size=ctypes.c_ulong()
+            left=ctypes.c_ulong()
+            value=ctypes.c_void_p()
+            status=self.x.XGetWindowProperty(self.display,request,property_,0,4096,0,target,
+                ctypes.byref(actual),ctypes.byref(fmt),ctypes.byref(size),ctypes.byref(left),ctypes.byref(value))
+            try:
+                return ctypes.string_at(value,size.value).decode() if status==0 and fmt.value==8 and not left.value else None
+            finally:
+                if value.value:self.x.XFree(value)
+        return wait_for(data)
 
     def grab(self):
         self.x.XGrabServer(self.display)
@@ -214,12 +246,12 @@ class X11:
         buf=ctypes.create_string_buffer(256)
         return self.x.XCheckWindowEvent(self.display,window,1,buf)
 
-    def pixels(self,window):
-        image=self.x.XGetImage(self.display,window,14,6,340,65,0xffffff,2)
+    def pixels(self,window,x=14,y=6,width=340,height=65):
+        image=self.x.XGetImage(self.display,window,x,y,width,height,0xffffff,2)
         if not image:
             return ()
         try:
-            return tuple(self.x.XGetPixel(image,x,y) for y in range(65) for x in range(340))
+            return tuple(self.x.XGetPixel(image,x,y) for y in range(height) for x in range(width))
         finally:
             self.x.XDestroyImage(image)
 
@@ -229,7 +261,7 @@ def test_m04_text_focus_and_window_reuse(tmp_path):
         env=environment(tmp_path,"behavior.default_timeout_ms=15000\n")
         async with clients() as (client,), daemon(env,client) as (_, unique):
             caps=await exchange(client,"GetCapabilities")
-            assert caps.sender==unique and caps.signature=="as" and caps.body==[["body"]]
+            assert caps.sender==unique and caps.signature=="as" and set(caps.body[0])=={"actions","body","body-markup","body-hyperlinks"}
             info=await exchange(client,"GetServerInformation")
             assert info.signature=="ssss" and info.body==["Grelot","Thamin","0.1.0","1.3"]
             for name in [STANDARD,CONTROL]:
