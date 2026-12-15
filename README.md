@@ -1,4 +1,4 @@
-# Grelot
+# ![Grelot](assets/banner.svg)
 
 A notification daemon for i3 on X11, written in Rust. This early development
 build displays passive plain-text toasts on one X11 output. Right-click a
