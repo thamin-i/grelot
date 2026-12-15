@@ -5,6 +5,14 @@ use diagnostics::{Event, Writer};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--decode-media-v1")) {
+        std::panic::set_hook(Box::new(|_| {}));
+        return if grelot::media::decoder_child() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     // SAFETY: this is the first operation. No worker or native library is active.
     let Ok((_, stderr)) = (unsafe { streams::isolate() }) else {
         return ExitCode::FAILURE;

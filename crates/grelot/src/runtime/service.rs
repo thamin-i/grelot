@@ -3,7 +3,7 @@ use super::{
     channel::{Inbox, Port},
     content,
     geometry::Desktop,
-    id,
+    id, media,
 };
 use crate::diagnostics::Event;
 use gio::{DBusCallFlags, DBusConnection, DBusMethodInvocation, prelude::CancellableExt};
@@ -64,7 +64,7 @@ struct Service {
     parsed: BTreeMap<core::Revision, Arc<content::Content>>,
     parsing: BTreeSet<core::Revision>,
     parse_work: std::sync::mpsc::SyncSender<ParseJob>,
-    empty_frames: Arc<content::Frames>,
+    media: media::Runtime,
     launches: BTreeMap<core::Id, (core::View, gio::Cancellable)>,
 }
 
@@ -224,6 +224,7 @@ fn serve(
         desktop.outputs(&fit, settings.behavior.max_visible as usize),
     );
     let parse_work = content_worker(settings.links.auto_detect);
+    let media = media::Runtime::new(&settings, stop.log.clone());
     let state = Rc::new(RefCell::new(Service {
         connection: connection.clone(),
         endpoint,
@@ -249,7 +250,7 @@ fn serve(
         parsed: BTreeMap::new(),
         parsing: BTreeSet::new(),
         parse_work,
-        empty_frames: Arc::default(),
+        media,
         launches: BTreeMap::new(),
     }));
     let weak = Rc::downgrade(&state);
@@ -364,13 +365,22 @@ impl Service {
         };
         match request {
             wire::Request::GetCapabilities => {
+                let icon = match state.borrow().settings.behavior.icon_mode {
+                    config::IconMode::Multi => "icon-multi",
+                    config::IconMode::Static => "icon-static",
+                };
+                let names = [
+                    "actions",
+                    "action-icons",
+                    "body",
+                    "body-markup",
+                    "body-hyperlinks",
+                    "body-images",
+                    "sound",
+                    icon,
+                ];
                 invocation.return_value(Some(
-                    &wire::Reply::Capabilities(
-                        ["actions", "body", "body-markup", "body-hyperlinks"]
-                            .map(String::from)
-                            .into(),
-                    )
-                    .encode(),
+                    &wire::Reply::Capabilities(names.map(String::from).into()).encode(),
                 ));
             }
             wire::Request::GetServerInformation => {
@@ -392,7 +402,7 @@ impl Service {
                     Some(invocation),
                 );
             }
-            wire::Request::Notify(n) => {
+            wire::Request::Notify(mut n) => {
                 let mut service = state.borrow_mut();
                 let replaces = core::Id::new(n.replaces_id);
                 // While X11 is stalled, terminal replies remain ordered. Keep
@@ -410,8 +420,17 @@ impl Service {
                 let output = service
                     .desktop
                     .route(&service.settings.layout.output, n.hints.coordinates());
-                let decoration = decorations(&n);
-                let notice = notice(*n, output);
+                let decoration = Decoration {
+                    progress: n.hints.progress(),
+                    action_icons: n.hints.action_icons.unwrap_or(false),
+                    previous_slot: None,
+                };
+                let previous = replaces
+                    .and_then(|id| service.engine.item(id))
+                    .map(|item| item.notice().urgency);
+                let urgency = notice_urgency(&n);
+                let plan = media::Plan::new(&mut n, &service.settings, previous, urgency);
+                let notice = notice(*n, output, urgency, &plan);
                 let result = service.engine.step(
                     clock(),
                     core::Event::Notify {
@@ -430,6 +449,14 @@ impl Service {
                         service.owners.insert(sender.into(), owner);
                         service.next_owner = owner.checked_add(1).expect("sender serial exhausted");
                     }
+                    let raw_retained = service
+                        .engine
+                        .item(revision.id)
+                        .unwrap()
+                        .notice()
+                        .raw_image_bytes
+                        != 0;
+                    service.media.accept(revision, plan, raw_retained);
                     service.decorations.insert(revision, decoration);
                     service.invalidate_frame();
                 }
@@ -559,6 +586,18 @@ impl Service {
                 }
                 drop(s);
                 Self::drive(state);
+            }
+            Input::MediaDecoded(view, slot, result) => {
+                let mut s = state.borrow_mut();
+                let Service { media, engine, .. } = &mut *s;
+                if media.done(engine, view, slot, result, clock()) {
+                    s.dirty = true;
+                }
+                drop(s);
+                Self::drive(state);
+            }
+            Input::AudioStopped(generation) => {
+                Self::transition(state, core::Event::AudioSuppressed(generation), None)
             }
             Input::Dismiss(view) => Self::transition(state, core::Event::DismissView(view), None),
             Input::Pause {
@@ -793,6 +832,23 @@ impl Service {
                 core::Effect::ActionInvoked { recipient, id, key } => state
                     .borrow()
                     .signal(recipient, wire::Signal::ActionInvoked(id.get(), key)),
+                core::Effect::FirstDisplay(revision) => {
+                    let mut s = state.borrow_mut();
+                    let Service {
+                        media,
+                        engine,
+                        completions,
+                        ..
+                    } = &mut *s;
+                    media.first_display(engine, revision, clock(), completions);
+                }
+                core::Effect::StopAudio(generation) => {
+                    let mut s = state.borrow_mut();
+                    let Service {
+                        media, completions, ..
+                    } = &mut *s;
+                    media.stop_all(completions, generation);
+                }
                 core::Effect::Deadline(next) => Self::deadline(state, next),
                 core::Effect::CapacityWarning => {
                     state.borrow().stop.log.report(Event::CapacityWarning)
@@ -855,6 +911,18 @@ impl Service {
         let live_owners: BTreeSet<_> = s.engine.items().filter_map(core::Item::owner).collect();
         s.owners.retain(|_, owner| live_owners.contains(owner));
 
+        {
+            let Service {
+                media,
+                engine,
+                parsed,
+                settings,
+                completions,
+                ..
+            } = &mut *s;
+            media.reconcile(engine);
+            media.show_images(engine, parsed, settings, completions);
+        }
         if !s.dirty || s.flight.is_some() {
             return;
         }
@@ -939,7 +1007,7 @@ impl Service {
                     actions: n.actions.clone(),
                     progress: media.progress,
                     media,
-                    frames: s.empty_frames.clone(),
+                    frames: s.media.frames(revision),
                 }
             })
             .collect();
@@ -997,24 +1065,20 @@ fn display_text(text: &str) -> String {
     text[..end].to_owned()
 }
 
-fn decorations(n: &wire::Notification) -> Decoration {
-    Decoration {
-        progress: n.hints.progress(),
-        main: [
-            n.hints.image_path.as_deref(),
-            n.hints.legacy_image_path.as_deref(),
-            Some(n.app_icon.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter_map(|path| content::local_image(path, true))
-        .collect(),
-        action_icons: n.hints.action_icons.unwrap_or(false),
-        previous_slot: None,
+fn notice_urgency(n: &wire::Notification) -> core::Urgency {
+    match n.hints.urgency() {
+        wire::Urgency::Low => core::Urgency::Low,
+        wire::Urgency::Normal => core::Urgency::Normal,
+        wire::Urgency::Critical => core::Urgency::Critical,
     }
 }
 
-fn notice(n: wire::Notification, output: core::Output) -> core::Notice {
+fn notice(
+    n: wire::Notification,
+    output: core::Output,
+    urgency: core::Urgency,
+    media: &media::Plan,
+) -> core::Notice {
     let actions = n
         .action_pairs()
         .map(|(key, label)| core::Action {
@@ -1023,11 +1087,6 @@ fn notice(n: wire::Notification, output: core::Output) -> core::Notice {
         })
         .collect();
     let tag = n.hints.stack_tag().map(str::to_owned);
-    let urgency = match n.hints.urgency() {
-        wire::Urgency::Low => core::Urgency::Low,
-        wire::Urgency::Normal => core::Urgency::Normal,
-        wire::Urgency::Critical => core::Urgency::Critical,
-    };
     core::Notice {
         app_name: n.app_name,
         summary: n.summary,
@@ -1041,7 +1100,8 @@ fn notice(n: wire::Notification, output: core::Output) -> core::Notice {
         timeout: n.expire_timeout,
         output,
         image: None,
-        adapter_bytes: 0,
+        adapter_bytes: media.metadata_bytes(),
+        raw_image_bytes: media.raw_bytes(),
     }
 }
 

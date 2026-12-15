@@ -40,6 +40,7 @@ fn notice(urgency: Urgency, timeout: i32) -> Notice {
         output: A,
         image: None,
         adapter_bytes: 0,
+        raw_image_bytes: 0,
     }
 }
 fn action_notice(timeout: i32) -> Notice {
@@ -1482,4 +1483,99 @@ fn same_output_tag_supersession_inherits_eligible_slot_with_fresh_view() {
     let view = t.ack(100, next.id);
     assert_eq!(view.revision, next);
     assert_eq!(t.engine.next_deadline().unwrap().due, 2600);
+}
+
+#[test]
+fn decoded_images_share_live_capacity_without_spending_the_critical_reserve() {
+    let mut t = Trace::with(Settings {
+        limits: Limits {
+            count: 8,
+            bytes: 128,
+            critical_count: 1,
+            critical_bytes: 32,
+        },
+        ..Settings::default()
+    });
+    let text = notice(Urgency::Normal, 0).bytes();
+    let mut incoming = notice(Urgency::Normal, 0);
+    incoming.raw_image_bytes = 99;
+    let id = t.send(0, 1, None, incoming).id;
+    let view = t.ack(0, id);
+    assert_eq!(t.engine.item(id).unwrap().notice().raw_image_bytes, 0);
+    let at_limit = 96 - text;
+    assert!(
+        !t.step(
+            1,
+            Event::AccountImages {
+                view,
+                bytes: at_limit + 1
+            }
+        )
+        .contains(&Effect::ImagesAdmitted(view))
+    );
+    assert!(
+        t.step(
+            1,
+            Event::AccountImages {
+                view,
+                bytes: at_limit
+            }
+        )
+        .contains(&Effect::ImagesAdmitted(view))
+    );
+
+    let urgent = t.send(2, 1, None, notice(Urgency::Critical, 0));
+    let urgent = t.ack(2, urgent.id);
+    let available = 32 - notice(Urgency::Critical, 0).bytes();
+    assert!(
+        t.step(
+            2,
+            Event::AccountImages {
+                view: urgent,
+                bytes: available
+            }
+        )
+        .contains(&Effect::ImagesAdmitted(urgent))
+    );
+    assert!(
+        !t.step(
+            2,
+            Event::AccountImages {
+                view: urgent,
+                bytes: available + 1
+            }
+        )
+        .contains(&Effect::ImagesAdmitted(urgent))
+    );
+
+    let mut oversized = notice(Urgency::Normal, 0);
+    oversized.adapter_bytes = 97;
+    reply(
+        &t.step(3, send(1, Some(id), oversized)),
+        1,
+        Err(Error::LimitsExceeded),
+    );
+    assert_eq!(t.engine.item(id).unwrap().decoded_image_bytes(), at_limit);
+    t.send(4, 1, Some(id), notice(Urgency::Normal, 0));
+    assert!(
+        t.step(
+            4,
+            Event::AccountImages {
+                view,
+                bytes: at_limit
+            }
+        )
+        .is_empty()
+    );
+    t.close(5, 1, id);
+    assert!(
+        t.step(
+            5,
+            Event::AccountImages {
+                view,
+                bytes: at_limit
+            }
+        )
+        .is_empty()
+    );
 }

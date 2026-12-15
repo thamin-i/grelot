@@ -1,11 +1,13 @@
 """F07. Only isolated servers and null sinks. No host audio device."""
+from contextlib import contextmanager
 import subprocess as sp
 import pytest
 from conftest import wait_for, stop, probe, tool
 
 
-@pytest.mark.parametrize("backend", ["pulseaudio", "pipewire"])
-def test_f07(backend, monkeypatch, tmp_path):
+@contextmanager
+def audio_server(backend, monkeypatch, tmp_path):
+    tmp_path.mkdir(mode=0o700,parents=True,exist_ok=True)
     tmp_path.chmod(0o700)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("PULSE_SERVER", "unix:" + str(tmp_path / "pulse/native"))
@@ -13,7 +15,7 @@ def test_f07(backend, monkeypatch, tmp_path):
     children = []
 
     def start(*args):
-        process = sp.Popen(args, stdout=sp.DEVNULL)
+        process = sp.Popen(args, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         children.append(process)
 
     def ready():
@@ -33,9 +35,15 @@ def test_f07(backend, monkeypatch, tmp_path):
         assert ("PipeWire" in info) == (backend == "pipewire")
         tool("pactl", "load-module", "module-null-sink", "sink_name=m01")
         wait_for(lambda: "m01" in tool("pactl", "list", "short", "sinks"))
-        result = sp.run([probe("sound")], capture_output=True, text=True, timeout=12, check=True)
-        assert "started, cork and flush confirmed" in result.stdout
-        wait_for(lambda: not tool("pactl", "list", "short", "sink-inputs"))
+        yield
     finally:
         for child in reversed(children):
             stop(child)
+
+
+@pytest.mark.parametrize("backend", ["pulseaudio", "pipewire"])
+def test_f07(backend, monkeypatch, tmp_path):
+    with audio_server(backend,monkeypatch,tmp_path):
+        result = sp.run([probe("sound")], capture_output=True, text=True, timeout=12, check=True)
+        assert "started, cork and flush confirmed" in result.stdout
+        wait_for(lambda: not tool("pactl", "list", "short", "sink-inputs"))

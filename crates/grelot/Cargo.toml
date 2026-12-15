@@ -22,13 +22,13 @@ pangocairo.workspace = true
 x11rb.workspace = true
 roxmltree.workspace = true
 url.workspace = true
-
-[dev-dependencies]
-gtk4.workspace = true
 image.workspace = true
 resvg.workspace = true
 libpulse-binding.workspace = true
 symphonia.workspace = true
+
+[dev-dependencies]
+gtk4.workspace = true
 rusqlite.workspace = true
 
 [[example]]
@@ -62,3 +62,7 @@ path = "../../experiments/storage.rs"
 [[test]]
 name = "content_candidate"
 path = "../../experiments/content.rs"
+
+[[example]]
+name = "media_playback"
+path = "../../experiments/media_playback.rs"

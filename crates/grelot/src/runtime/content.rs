@@ -1,5 +1,5 @@
 //! Validated live text and a separate, content-only persistence projection.
-use std::{ops::Range, path::Path, sync::Arc};
+use std::{ops::Range, sync::Arc};
 use url::Url;
 
 pub const MAX_BODY: usize = 64 * 1024;
@@ -38,22 +38,10 @@ pub enum MediaSource {
 
 /// Local resources are only described here. The decoder owns opening and validation.
 pub fn local_image(input: &str, theme_allowed: bool) -> Option<MediaSource> {
-    if input.is_empty() || input.contains('\0') {
-        return None;
+    if let Some(path) = crate::media::files::local(input) {
+        return Some(MediaSource::Local(path));
     }
-    if Path::new(input).is_absolute() && !input.starts_with("//") {
-        return Some(MediaSource::Local(input.into()));
-    }
-    if let Ok(url) = Url::parse(input) {
-        return (url.scheme() == "file"
-            && url.host_str().is_none_or(|h| h == "localhost")
-            && url.query().is_none()
-            && url.fragment().is_none())
-        .then(|| url.to_file_path().ok().map(MediaSource::Local))
-        .flatten();
-    }
-    (theme_allowed && !input.contains(['/', '\\', ':']) && !matches!(input, "." | ".."))
-        .then(|| MediaSource::Theme(input.into()))
+    (theme_allowed && crate::media::files::name(input)).then(|| MediaSource::Theme(input.into()))
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Content {
@@ -76,7 +64,7 @@ pub struct Frame {
     pub width: u16,
     pub height: u16,
     /// Straight RGBA in row-major order. Alpha is converted for Cairo on the UI.
-    pub rgba: Arc<[u8]>,
+    pub rgba: Arc<Vec<u8>>,
 }
 impl Frame {
     pub fn valid(&self) -> bool {

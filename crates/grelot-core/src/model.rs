@@ -192,6 +192,8 @@ pub struct Notice {
     pub image: Option<Image>,
     /// Additional owned payload bytes held by the adapter for this revision.
     pub adapter_bytes: u64,
+    /// Optional raw pixel bytes held at notification admission.
+    pub raw_image_bytes: u64,
 }
 impl Notice {
     pub fn bytes_without_image(&self) -> u64 {
@@ -210,6 +212,7 @@ impl Notice {
     }
     pub fn bytes(&self) -> u64 {
         self.bytes_without_image()
+            .saturating_add(self.raw_image_bytes)
             .saturating_add(self.image.as_ref().map_or(0, |img| img.0.len() as u64))
     }
 }
@@ -353,6 +356,10 @@ pub enum Event {
     UiSuppressed(u64),
     AudioSuppressed(u64),
     DecodeImage(Revision),
+    AccountImages {
+        view: View,
+        bytes: u64,
+    },
     ImageReady {
         job: Job,
         image: Option<Image>,
@@ -418,6 +425,7 @@ pub enum Effect {
     SuppressionEnded(u64),
     DecodeImage(Job),
     RefreshImage(View),
+    ImagesAdmitted(View),
     /// The adapter reads the revision and projects only allowed saved fields.
     Save {
         job: Job,

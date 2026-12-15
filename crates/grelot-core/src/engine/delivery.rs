@@ -34,17 +34,17 @@ impl Engine {
             .map(|item| item.revision.id)
     }
 
-    fn fits(&self, exclude: Option<Id>, incoming: &Notice) -> bool {
+    fn fits(&self, exclude: Option<Id>, incoming: &Notice, decoded_image_bytes: u64) -> bool {
         let ordinary = incoming.urgency != Urgency::Critical;
         let mut count = 1_u64;
-        let mut bytes = u128::from(incoming.bytes());
+        let mut bytes = u128::from(incoming.bytes()) + u128::from(decoded_image_bytes);
         let mut ordinary_count = u64::from(ordinary);
         let mut ordinary_bytes = if ordinary { bytes } else { 0 };
         for item in self
             .items()
             .filter(|item| Some(item.revision.id) != exclude)
         {
-            let size = u128::from(item.notice.bytes());
+            let size = u128::from(item.notice.bytes()) + u128::from(item.decoded_image_bytes);
             count += 1;
             bytes += size;
             if item.notice.urgency != Urgency::Critical {
@@ -80,9 +80,10 @@ impl Engine {
             self.predecessor(sender, &notice)
         };
         let excluded = replaces.or(predecessor);
-        if !self.fits(excluded, &notice) {
+        if !self.fits(excluded, &notice, 0) {
             notice.image = None;
-            if !self.fits(excluded, &notice) {
+            notice.raw_image_bytes = 0;
+            if !self.fits(excluded, &notice, 0) {
                 if !self.locked() {
                     effects.push(Effect::CapacityWarning)
                 }
@@ -179,6 +180,7 @@ impl Engine {
                 menu: false,
                 sound_eligible: true,
                 image_job: None,
+                decoded_image_bytes: 0,
                 storage_job,
                 saved_or_pending: save,
             },
@@ -404,6 +406,25 @@ impl Engine {
         visible
     }
 
+    pub(super) fn account_images(&mut self, view: View, bytes: u64, effects: &mut Vec<Effect>) {
+        let id = view.revision.id;
+        let Some(item) = self
+            .items
+            .get(&id)
+            .filter(|i| i.matches_view(view) && !self.suppressed(i))
+        else {
+            return;
+        };
+        if bytes < item.decoded_image_bytes || self.fits(Some(id), &item.notice, bytes) {
+            self.items.get_mut(&id).unwrap().decoded_image_bytes = bytes;
+            effects.push(Effect::ImagesAdmitted(view));
+        }
+    }
+
+    pub fn media_suppressed(&self, id: Id) -> bool {
+        self.items.get(&id).is_none_or(|item| self.suppressed(item))
+    }
+
     pub(super) fn request_image(&mut self, revision: Revision, effects: &mut Vec<Effect>) {
         if !self
             .items
@@ -432,9 +453,10 @@ impl Engine {
         };
         item.image_job = None;
         let Some(image) = image else { return };
+        let decoded = item.decoded_image_bytes;
         let mut proposed = item.notice.clone();
         proposed.image = Some(image);
-        if self.fits(Some(id), &proposed) {
+        if self.fits(Some(id), &proposed, decoded) {
             let item = self.items.get_mut(&id).unwrap();
             item.notice.image = proposed.image;
             if let Some(view) = item.view {

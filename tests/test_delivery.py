@@ -261,7 +261,7 @@ def test_m04_text_focus_and_window_reuse(tmp_path):
         env=environment(tmp_path,"behavior.default_timeout_ms=15000\n")
         async with clients() as (client,), daemon(env,client) as (_, unique):
             caps=await exchange(client,"GetCapabilities")
-            assert caps.sender==unique and caps.signature=="as" and set(caps.body[0])=={"actions","body","body-markup","body-hyperlinks"}
+            assert caps.sender==unique and caps.signature=="as" and set(caps.body[0])=={"actions","action-icons","body","body-markup","body-hyperlinks","body-images","icon-multi","sound"}
             info=await exchange(client,"GetServerInformation")
             assert info.signature=="ssss" and info.body==["Grelot","Thamin","0.1.0","1.3"]
             for name in [STANDARD,CONTROL]:

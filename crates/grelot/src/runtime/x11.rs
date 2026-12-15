@@ -604,6 +604,10 @@ impl Display {
             s.animation.easing,
         );
         self.shape_window(&entry, true)?;
+        // Exit motion reuses the already painted pixels. Release decoded
+        // frames when the backing revision leaves the live payload budget.
+        entry.toast.frames = Arc::default();
+        entry.layout.release_media();
         // Preserve the exit animation under ordinary load while keeping
         // detached X11 window resources bounded during a closure burst.
         if self.retiring.len() >= 64 {
@@ -618,11 +622,12 @@ impl Display {
         let s = &self.settings;
         let replaced = entry.toast.view != plan.toast.view;
         let expanding = entry.state.expanded != plan.state.expanded;
+        if (replaced && !Arc::ptr_eq(&entry.toast.frames, &plan.toast.frames))
+            || (entry.toast.frames.is_empty() && !plan.toast.frames.is_empty())
+        {
+            entry.icon_start = at;
+        }
         if replaced {
-            if !Arc::ptr_eq(&entry.toast.frames, &plan.toast.frames) {
-                entry.icon_start = at;
-            }
-
             let from = entry.progress.map(|p| p.sample(at));
             entry.progress = plan.toast.progress.map(|next| Tween {
                 from: from.unwrap_or(f64::from(next)),

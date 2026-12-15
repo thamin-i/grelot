@@ -4,6 +4,7 @@ mod content;
 mod discover;
 mod geometry;
 mod layout;
+mod media;
 mod motion;
 mod service;
 mod x11;
@@ -27,7 +28,6 @@ use std::{
 #[derive(Clone, Debug, Default)]
 struct Decoration {
     progress: Option<i32>,
-    main: Vec<content::MediaSource>,
     action_icons: bool,
     previous_slot: Option<View>,
 }
@@ -78,6 +78,8 @@ enum Input {
     },
     Desktop(geometry::Desktop),
     Parsed(Revision, Arc<content::Content>),
+    MediaDecoded(View, Option<content::Slot>, crate::media::pool::Completion),
+    AudioStopped(u64),
 }
 #[derive(Clone)]
 struct Stop {

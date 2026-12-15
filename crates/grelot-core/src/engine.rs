@@ -60,6 +60,7 @@ pub struct Item {
     menu: bool,
     sound_eligible: bool,
     image_job: Option<Job>,
+    decoded_image_bytes: u64,
     storage_job: Option<Job>,
     saved_or_pending: bool,
 }
@@ -83,6 +84,9 @@ impl Item {
     }
     pub fn view(&self) -> Option<View> {
         self.view
+    }
+    pub fn decoded_image_bytes(&self) -> u64 {
+        self.decoded_image_bytes
     }
     pub fn confirmed(&self) -> bool {
         self.confirmed
@@ -334,6 +338,7 @@ impl Engine {
             }
             Event::Suspend(value) => self.suspended = value,
             Event::Wake(deadline) => self.expire(deadline, &mut effects),
+            Event::AccountImages { view, bytes } => self.account_images(view, bytes, &mut effects),
             Event::DecodeImage(revision) => self.request_image(revision, &mut effects),
             Event::ImageReady { job, image } => self.image_ready(job, image, &mut effects),
             Event::StorageResult { job, saved } => {
@@ -446,6 +451,7 @@ mod tests {
                 output: 1,
                 image: None,
                 adapter_bytes: 0,
+                raw_image_bytes: 0,
             },
         };
         let step = |core: &mut Engine, event| {

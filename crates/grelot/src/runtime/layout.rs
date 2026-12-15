@@ -64,6 +64,13 @@ pub struct Prepared {
     controls: Vec<Control>,
 }
 
+impl Prepared {
+    pub fn release_media(&mut self) {
+        self.images.clear();
+        self.main = None;
+    }
+}
+
 pub fn style(s: &Settings, urgency: Urgency) -> &Style {
     match urgency {
         Urgency::Low => &s.theme.low,
@@ -420,25 +427,23 @@ pub fn prepare(
         h: control_h,
     };
     let app = label(c, &app_text, style, app_rect.w, false, Some(1));
-    let main = toast.media.main.first().and_then(|_| {
-        toast
-            .frames
-            .get(&Slot::Main)
-            .and_then(content::Sequence::first)
-            .map(|frame| {
-                let size = number(s.layout.icon_size, inner / 3);
-                let (w, h) = frame.fit(size, size);
-                (
-                    Rect {
-                        x: margin,
-                        y: margin + control_h,
-                        w,
-                        h,
-                    },
-                    frame.clone(),
-                )
-            })
-    });
+    let main = toast
+        .frames
+        .get(&Slot::Main)
+        .and_then(content::Sequence::first)
+        .map(|frame| {
+            let size = number(s.layout.icon_size, inner / 3);
+            let (w, h) = frame.fit(size, size);
+            (
+                Rect {
+                    x: margin,
+                    y: margin + control_h,
+                    w,
+                    h,
+                },
+                frame.clone(),
+            )
+        });
     let content_x = main.as_ref().map_or(margin, |(r, _)| r.right() + 8);
     let text_width = (inner - (content_x - margin)).max(1);
     let title = label(c, &toast.summary, style, text_width, true, None);
@@ -1081,9 +1086,6 @@ mod tests {
         let missing = prepare(&c, &settings, &t, &state, 420, 720);
         assert_eq!(missing.body.text(), "image missing notice");
         assert!(missing.main.is_none());
-        t.media
-            .main
-            .push(content::MediaSource::Theme("fixture".into()));
         t.media.action_icons = true;
         let frame = Frame {
             width: 240,
@@ -1166,9 +1168,6 @@ mod tests {
         let mut settings = grelot_config::builtins().settings;
         settings.animation.enabled = false;
         let mut t = toast("Animated icon fixture");
-        t.media
-            .main
-            .push(content::MediaSource::Theme("fixture".into()));
         let pixels = |red| Frame {
             width: 32,
             height: 32,
