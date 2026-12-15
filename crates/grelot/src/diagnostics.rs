@@ -19,6 +19,7 @@ pub enum Fault {
     Audio,
     Storage,
     Media,
+    ConfigWatch,
 }
 impl Fault {
     fn line(self) -> &'static str {
@@ -26,6 +27,9 @@ impl Fault {
             Self::Audio => "WARN audio playback_failed Playback unavailable.",
             Self::Storage => "ERROR storage write_failed Saved state unavailable.",
             Self::Media => "WARN media decode_failed Image omitted.",
+            Self::ConfigWatch => {
+                "WARN config watch_unavailable Automatic reload watch unavailable."
+            }
         }
     }
 }
@@ -50,6 +54,7 @@ pub enum Event {
     LinkLaunchFailed,
     Panic,
     ConfigFallback(grelot_config::Problem),
+    ConfigRejected(grelot_config::Problem),
     Failure(Fault),
     Recovered(Fault),
     Retention(u64),
@@ -178,6 +183,9 @@ impl<W: Write> Worker<W> {
             Event::ConfigFallback(problem) => {
                 self.line(&format!("WARN config fallback Using defaults. {problem}"))
             }
+            Event::ConfigRejected(problem) => self.line(&format!(
+                "WARN config reload_rejected Keeping active settings. {problem}"
+            )),
             Event::Retention(n) => self.line(&format!("INFO storage retention_removed count={n}")),
             Event::RestartPending => {
                 self.line("INFO config restart_pending Restart required for behavior.icon_mode.")

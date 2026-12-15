@@ -71,6 +71,14 @@ fn dispatch(state: &Shared, request: Request, invocation: DBusMethodInvocation) 
         return;
     }
     let mut s = state.borrow_mut();
+    if request == Request::Reload {
+        if let Err(call) = s.reload.request(invocation) {
+            s.error(call, WireError::ActionUnavailable);
+        }
+        drop(s);
+        Service::drive(state);
+        return;
+    }
     if request == Request::PurgePending {
         s.purge(invocation);
         return;
@@ -260,7 +268,7 @@ pub(super) fn publish(s: &mut Service) {
         waiting_count: 0,
         retained_count: 0,
         pending_count: (s.engine.pending().count() + s.engine.recovered().count()) as u64,
-        restart_pending: None,
+        restart_pending: s.restart_pending,
     };
     for item in s.engine.items() {
         let count = match item.state() {

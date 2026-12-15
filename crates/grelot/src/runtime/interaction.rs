@@ -34,6 +34,11 @@ pub(super) enum Command {
         present: bool,
     },
     Capacity,
+    Configure {
+        settings: Arc<Settings>,
+        generation: u64,
+        reply: Permit<Input>,
+    },
     Recover(Recovery),
     RemoveRecovery {
         rows: Vec<core::Row>,
@@ -113,6 +118,7 @@ impl PendingRow {
 struct Panel {
     window: gtk4::Window,
     current: gtk4::Label,
+    hints: gtk4::Label,
     xid: u32,
     previous: Option<u32>,
     seen: bool,
@@ -149,7 +155,7 @@ pub(super) struct Controller {
     epoch: Arc<AtomicU64>,
     selection_epoch: Arc<AtomicU64>,
     presentation_epoch: Arc<AtomicU64>,
-    settings: Arc<Settings>,
+    settings: RefCell<Arc<Settings>>,
     selection: Cell<Option<(View, u64)>>,
     selected_action: RefCell<Option<String>>,
     panel: RefCell<Option<Panel>>,
@@ -173,7 +179,7 @@ impl Controller {
             epoch,
             selection_epoch,
             presentation_epoch,
-            settings,
+            settings: RefCell::new(settings),
             selection: Cell::new(None),
             selected_action: RefCell::new(None),
             panel: RefCell::new(None),
@@ -268,6 +274,29 @@ impl Controller {
             }
             Command::Capacity => {
                 let _ = self.display.borrow_mut().show_capacity();
+            }
+            Command::Configure {
+                settings,
+                generation,
+                reply,
+            } => {
+                self.pressed.borrow_mut().take();
+                if let Some(panel) = self.panel.borrow().as_ref() {
+                    panel.hints.set_text(&binding_hints(&settings.keyboard));
+                    panel.theme.load_from_data(&panel_style(&settings));
+                }
+                *self.settings.borrow_mut() = settings.clone();
+                let result = if self
+                    .display
+                    .borrow_mut()
+                    .configure(settings, &self.input)
+                    .is_ok()
+                {
+                    Input::SettingsApplied(generation)
+                } else {
+                    Input::SuppressionFailed
+                };
+                reply.send(result);
             }
             Command::Recover(mode) => {
                 let _ = self.display.borrow_mut().show_recovery(mode);
@@ -452,30 +481,15 @@ impl Controller {
         current.set_max_width_chars(32);
         current.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         column.append(&current);
-        let keys = &self.settings.keyboard;
-        let key = |bindings: &[String]| bindings.first().map_or("—", String::as_str).to_owned();
-        let hints = gtk4::Label::new(Some(&format!(
-            "{} / {}  Move    {} / {}  Controls\n{}  Activate    {}  Expand\n{}  Dismiss    {}  Exit",
-            key(&keys.next),
-            key(&keys.previous),
-            key(&keys.next_control),
-            key(&keys.previous_control),
-            key(&keys.activate),
-            key(&keys.expand),
-            key(&keys.dismiss),
-            key(&keys.exit),
-        )));
+        let settings = self.settings.borrow();
+        let hints = gtk4::Label::new(Some(&binding_hints(&settings.keyboard)));
         hints.set_justify(gtk4::Justification::Center);
         hints.set_wrap(true);
         hints.set_max_width_chars(36);
         column.append(&hints);
         window.set_child(Some(&column));
-        let style = &self.settings.theme.normal;
         let theme = gtk4::CssProvider::new();
-        theme.load_from_data(&format!(
-            "window.grelot-keys {{background-color: {};color: {};}}",
-            style.background, style.text
-        ));
+        theme.load_from_data(&panel_style(&settings));
         window.add_css_class("grelot-keys");
         gtk4::style_context_add_provider_for_display(
             &gtk4::prelude::WidgetExt::display(&window),
@@ -518,6 +532,7 @@ impl Controller {
         *self.panel.borrow_mut() = Some(Panel {
             window: window.clone(),
             current: current.clone(),
+            hints,
             xid,
             previous,
             seen: false,
@@ -590,7 +605,7 @@ impl Controller {
         let Some(selection) = self.selection.get() else {
             return glib::Propagation::Proceed;
         };
-        let Some(cmd) = key_command(&self.settings.keyboard, key, mods) else {
+        let Some(cmd) = key_command(&self.settings.borrow().keyboard, key, mods) else {
             return glib::Propagation::Proceed;
         };
         if self.pressed.borrow().is_none() {
@@ -736,6 +751,29 @@ impl Controller {
             list.window.destroy();
         }
     }
+}
+
+fn panel_style(settings: &Settings) -> String {
+    let style = &settings.theme.normal;
+    format!(
+        "window.grelot-keys {{background-color: {};color: {};}}",
+        style.background, style.text
+    )
+}
+
+fn binding_hints(keys: &Keyboard) -> String {
+    let key = |bindings: &[String]| bindings.first().map_or("—", String::as_str).to_owned();
+    format!(
+        "{} / {}  Move    {} / {}  Controls\n{}  Activate    {}  Expand\n{}  Dismiss    {}  Exit",
+        key(&keys.next),
+        key(&keys.previous),
+        key(&keys.next_control),
+        key(&keys.previous_control),
+        key(&keys.activate),
+        key(&keys.expand),
+        key(&keys.dismiss),
+        key(&keys.exit),
+    )
 }
 
 fn key_command(settings: &Keyboard, key: gdk::Key, mods: gdk::ModifierType) -> Option<Key> {

@@ -273,6 +273,10 @@ pub enum Event {
     Disconnect(Sender),
     Outputs(Outputs),
     Settings(Settings),
+    Reconfigure {
+        settings: Settings,
+        outputs: Outputs,
+    },
     Presented(View),
     Pause {
         view: View,

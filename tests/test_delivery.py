@@ -279,8 +279,8 @@ def test_m04_text_focus_and_window_reuse(tmp_path):
                 xml=await exchange(client,"Introspect",destination=name,path=path,
                                    interface="org.freedesktop.DBus.Introspectable")
                 assert f'<interface name="{name}">' in xml.body[0]
-            disabled=await exchange(client,"Reload",destination=CONTROL,path=CONTROL_PATH,interface=CONTROL)
-            assert disabled.error_name==ERR+"NotSupported"
+            reloaded=await exchange(client,"Reload",destination=CONTROL,path=CONTROL_PATH,interface=CONTROL)
+            assert reloaded.signature=="asa{s(vv)}" and reloaded.body==[[], {}]
             malformed=await exchange(client,"Notify","s",["PRIVATE wrong signature"])
             assert malformed.error_name==ERR+"InvalidArgs"
             assert not windows()

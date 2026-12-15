@@ -58,7 +58,9 @@ impl Plan {
         .into_iter()
         .flatten()
         .collect();
-        let silence = h.suppress_sound.unwrap_or(false) || s.sound.mode == SoundMode::Off;
+        let silence = h.suppress_sound.unwrap_or(false)
+            || s.sound.mode == SoundMode::Off
+            || s.sound.volume == 0.0;
         let sounds = (!silence)
             .then(|| {
                 let fallback = (s.sound.mode == SoundMode::Urgency)
@@ -154,11 +156,13 @@ struct Playing {
 type JobKey = (Revision, Option<content::Slot>);
 struct Job {
     view: View,
+    serial: u64,
     token: Cancel,
 }
 pub(super) struct Runtime {
     plans: BTreeMap<Revision, Plan>,
     jobs: BTreeMap<JobKey, Job>,
+    job_serial: u64,
     playing: BTreeMap<Id, Vec<Playing>>,
     starts: BTreeMap<Id, Start>,
     pool: Option<Pool>,
@@ -182,6 +186,7 @@ impl Runtime {
         Self {
             plans: BTreeMap::new(),
             jobs: BTreeMap::new(),
+            job_serial: 0,
             playing: BTreeMap::new(),
             starts: BTreeMap::new(),
             pool,
@@ -190,6 +195,44 @@ impl Runtime {
             log,
         }
     }
+    pub fn configure(&mut self, old: &Settings, current: &Settings) {
+        let mute = current.sound.mode == SoundMode::Off || current.sound.volume == 0.0;
+        if old.sound.mode != current.sound.mode || old.sound.volume != current.sound.volume {
+            if let Some(audio) = &self.audio {
+                audio.set_gain(if mute { 0.0 } else { current.sound.volume });
+            }
+        }
+        if mute && (old.sound.mode != SoundMode::Off && old.sound.volume != 0.0) {
+            self.jobs.retain(|(_, slot), job| {
+                if slot.is_none() {
+                    pool::cancel(&job.token);
+                }
+                slot.is_some()
+            });
+            for plan in self.plans.values_mut() {
+                plan.sounds = None;
+                plan.attempted = None;
+            }
+            for clip in self.playing.values().flatten() {
+                clip.ticket.cancel();
+            }
+        }
+        if old.layout.icon_size != current.layout.icon_size {
+            let main = content::Slot::Main;
+            self.jobs.retain(|(_, slot), job| {
+                if *slot == Some(main) {
+                    pool::cancel(&job.token);
+                    false
+                } else {
+                    true
+                }
+            });
+            for plan in self.plans.values_mut() {
+                plan.requested.remove(&main);
+            }
+        }
+    }
+
     pub fn accept(&mut self, revision: Revision, mut plan: Plan, raw_retained: bool) {
         if !raw_retained {
             plan.main.retain(|source| !matches!(source, Source::Raw(_)));
@@ -275,12 +318,21 @@ impl Runtime {
         let Some(reply) = port.reserve(true) else {
             return false;
         };
+        self.job_serial += 1;
+        let serial = self.job_serial;
         let Some(token) = pool.submit(task, move |result| {
-            reply.send(Input::MediaDecoded(view, slot, result));
+            reply.send(Input::MediaDecoded(view, slot, serial, result));
         }) else {
             return false;
         };
-        self.jobs.insert((view.revision, slot), Job { view, token });
+        self.jobs.insert(
+            (view.revision, slot),
+            Job {
+                view,
+                serial,
+                token,
+            },
+        );
         true
     }
     pub fn show_images(
@@ -380,6 +432,7 @@ impl Runtime {
         engine: &mut core::Engine,
         view: View,
         slot: Option<content::Slot>,
+        serial: u64,
         result: Completion,
         at: u64,
     ) -> bool {
@@ -387,7 +440,7 @@ impl Runtime {
         if !self
             .jobs
             .get(&(revision, slot))
-            .is_some_and(|job| job.view == view)
+            .is_some_and(|job| job.view == view && job.serial == serial)
         {
             return false;
         }
@@ -411,11 +464,24 @@ impl Runtime {
                     .iter()
                     .map(|(p, _)| p.len() as u64)
                     .sum::<u64>();
+                let previous = self.plans[&revision]
+                    .frames
+                    .get(&slot)
+                    .map_or(0, |sequence| {
+                        sequence
+                            .0
+                            .iter()
+                            .map(|(frame, _)| frame.rgba.len() as u64)
+                            .sum()
+                    });
                 let effects = engine.step(
                     at,
                     core::Event::AccountImages {
                         view,
-                        bytes: item.decoded_image_bytes() + bytes,
+                        bytes: item
+                            .decoded_image_bytes()
+                            .saturating_sub(previous)
+                            .saturating_add(bytes),
                     },
                 );
                 if !effects.contains(&core::Effect::ImagesAdmitted(view)) {

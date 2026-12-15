@@ -9,6 +9,7 @@ mod layout;
 mod logind;
 mod media;
 mod motion;
+mod reload;
 mod service;
 mod x11;
 
@@ -79,6 +80,7 @@ enum Input {
     OpenLink {
         view: View,
         index: usize,
+        content: Arc<content::Content>,
     },
     Desktop(geometry::Desktop),
     I3 {
@@ -86,8 +88,19 @@ enum Input {
         rules: Vec<i3::Rule>,
     },
     SuppressionFailed,
-    Parsed(Revision, Arc<content::Content>),
-    MediaDecoded(View, Option<content::Slot>, crate::media::pool::Completion),
+    Parsed {
+        revision: Revision,
+        generation: u64,
+        content: Arc<content::Content>,
+    },
+    Reloaded(Box<reload::Validated>),
+    SettingsApplied(u64),
+    MediaDecoded(
+        View,
+        Option<content::Slot>,
+        u64,
+        crate::media::pool::Completion,
+    ),
     AudioStopped(u64),
     FocusResult {
         generation: u64,

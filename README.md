@@ -46,7 +46,7 @@ The example bindings in `support/i3/grelot.conf` are opt-in.
 
 Pending stays in memory by default. To save outstanding nontransient messages,
 set `pending.persistent = true` in `grelot/config.toml` under your XDG
-configuration root and restart Grelot. Recovery defaults to a summary. Set
+configuration root. At startup, recovery defaults to a summary. Set
 `pending.recovery` to `silent` to restore directly into Pending, or to
 `replay-critical` for silent toasts for saved critical messages. Recovered
 messages are read-only and can be dismissed individually.
@@ -99,6 +99,19 @@ Success is silent and returns exit code 0. Missing, unreadable or invalid
 files return 8 with a diagnostic on stderr. Use `grelotctl --json config validate`
 for a single JSON result. The [sample](tests/fixtures/defaults.toml) shows
 the default settings.
+
+Grelot checks changes to the configuration file automatically after 250 ms
+without another change. Set `config.auto_reload = false` to use manual
+reloads, or change the delay with `config.reload_debounce_ms`. Run
+`grelotctl reload` to validate and apply the current file immediately.
+An invalid, missing, or unreadable file leaves the active configuration in place.
+`grelotctl reload --json` reports changed setting paths and any pending restart.
+
+Existing toasts keep their assigned output and timeout. Routing and timeout
+defaults apply to new notifications and replacements. Changes to toast
+appearance and limits apply immediately. Changes to `pending.recovery`
+apply at the next startup. A change to `behavior.icon_mode` appears in
+`grelotctl status --json` until you restart or revert it.
 
 ## Build and test
 

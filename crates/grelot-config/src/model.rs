@@ -151,6 +151,21 @@ macro_rules! settings {
         #[derive(Debug, PartialEq)]
         pub struct Settings { pub theme: Theme, $(pub $group: $table),+ }
 
+        impl Settings {
+            /// Paths whose resolved values changed, including inherited theme values.
+            pub fn changed_paths(&self, previous: &Self) -> Vec<String> {
+                let mut changed = Vec::new();
+                $($(
+                    if self.$group.$name != previous.$group.$name {
+                        changed.push(concat!(stringify!($group), ".", stringify!($name)).into());
+                    }
+                )+)+
+                self.theme.changes(&previous.theme, &mut changed);
+                changed.sort_unstable();
+                changed
+            }
+        }
+
         impl Input {
             pub(super) fn resolve(&self, c: &mut Context<'_>) -> Result<Settings, Problem> {
                 let settings = Settings {
@@ -307,6 +322,7 @@ struct Overrides {
 }
 #[derive(Debug, PartialEq)]
 pub struct Theme {
+    global: Style,
     pub low: Style,
     pub normal: Style,
     pub critical: Style,
@@ -326,6 +342,23 @@ macro_rules! styles {
         struct RawStyle { $($key: Field),+ }
         #[derive(Debug, PartialEq)]
         pub struct Style { $(pub $key: $ty),+ }
+
+        impl Theme {
+            fn changes(&self, previous: &Self, changed: &mut Vec<String>) {
+                for (prefix, current, previous) in [
+                    ("theme", &self.global, &previous.global),
+                    ("theme.urgency.low", &self.low, &previous.low),
+                    ("theme.urgency.normal", &self.normal, &previous.normal),
+                    ("theme.urgency.critical", &self.critical, &previous.critical),
+                ] {
+                    $(
+                        if current.$key != previous.$key {
+                            changed.push(format!("{prefix}.{}", stringify!($key)));
+                        }
+                    )+
+                }
+            }
+        }
 
         impl RawTheme {
             fn resolve(&self, c: &mut Context<'_>) -> Result<Theme, Problem> {
@@ -352,6 +385,7 @@ macro_rules! styles {
                     low: style("theme.urgency.low", &self.urgency.low, 0)?,
                     normal: style("theme.urgency.normal", &self.urgency.normal, 1)?,
                     critical: style("theme.urgency.critical", &self.urgency.critical, 2)?,
+                    global: Style { $($key),+ },
                 })
             }
         }

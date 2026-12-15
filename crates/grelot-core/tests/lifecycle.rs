@@ -1461,6 +1461,14 @@ fn stacking_tags_use_exact_names_and_preserve_protected_same_owner_items() {
         .id;
     assert_ne!(current, next);
     assert!(t.engine.item(current).is_some());
+
+    t.step(0, Event::Settings(Settings::default()));
+    let effects = t.step(
+        0,
+        send(1, None, tagged("App", "Pair", Urgency::Normal, false)),
+    );
+    assert_eq!(closed(&effects), [(1, current, Reason::Superseded)]);
+    assert!(t.engine.item(next).is_some());
 }
 
 #[test]

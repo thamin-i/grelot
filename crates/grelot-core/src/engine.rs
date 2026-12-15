@@ -325,6 +325,10 @@ impl Engine {
             }
             Event::Outputs(outputs) => self.outputs = outputs,
             Event::Settings(settings) => self.settings = settings,
+            Event::Reconfigure { settings, outputs } => {
+                self.settings = settings;
+                self.outputs = outputs;
+            }
             Event::Presented(view) => self.presented(view, &mut effects),
             Event::Pause {
                 view,

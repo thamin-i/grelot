@@ -6,7 +6,7 @@ use super::{
     channel::{Inbox, Port},
     content,
     geometry::Desktop,
-    i3, id, logind, media,
+    i3, id, logind, media, reload,
 };
 use crate::{diagnostics::Event, storage};
 use gio::{DBusCallFlags, DBusConnection, DBusMethodInvocation, prelude::CancellableExt};
@@ -16,7 +16,11 @@ use glib::{
 };
 use grelot_config as config;
 use grelot_core as core;
-use grelot_protocol::{Error as WireError, control::Endpoint, notifications as wire};
+use grelot_protocol::{
+    Error as WireError,
+    control::{self as wire_control, Endpoint},
+    notifications as wire,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -42,7 +46,6 @@ struct Service {
     endpoint: Endpoint,
     context: MainContext,
     engine: core::Engine,
-    live_limit: usize,
     stop: Stop,
     owners: BTreeMap<String, core::Sender>,
     next_owner: core::Sender,
@@ -66,6 +69,7 @@ struct Service {
     recovery_after: core::Row,
     recovering: bool,
     recovery_hidden: bool,
+    recovery_mode: config::RecoveryMode,
     pending_flight: Option<BTreeSet<core::Id>>,
     pending_mapped: BTreeSet<core::Id>,
     pending_visible: Option<u64>,
@@ -79,7 +83,15 @@ struct Service {
     flight: Option<BTreeSet<core::Id>>,
     mapped: BTreeSet<core::Id>,
     closed: VecDeque<Closing>,
-    deadline: Option<Source>,
+    armed: Option<(u64, Source)>,
+    lifecycle_deadline: Option<core::Deadline>,
+    reload: reload::Reload,
+    watch_changed: Rc<dyn Fn(u64)>,
+    valid_config: bool,
+    restart_pending: Option<wire_control::IconChange>,
+    config_generation: u64,
+    ui_settings: Option<UiSettings>,
+    content_generation: u64,
     settings: Arc<config::Settings>,
     desktop: Desktop,
     fullscreen: BTreeSet<core::Output>,
@@ -98,18 +110,29 @@ struct Purge {
     call: DBusMethodInvocation,
     cleared: super::channel::Permit<Input>,
 }
+struct UiSettings {
+    generation: u64,
+    reply: Option<(DBusMethodInvocation, wire_control::Reload)>,
+}
+
 struct ParseJob {
     revision: core::Revision,
     text: String,
     truncated: bool,
+    detect: bool,
+    generation: u64,
     reply: super::channel::Permit<Input>,
 }
-fn content_worker(detect: bool) -> std::sync::mpsc::SyncSender<ParseJob> {
+fn content_worker() -> std::sync::mpsc::SyncSender<ParseJob> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<ParseJob>(16);
     std::thread::spawn(move || {
         while let Ok(job) = rx.recv() {
-            let model = content::parse(&job.text, job.truncated, detect);
-            if !job.reply.send(Input::Parsed(job.revision, Arc::new(model))) {
+            let model = content::parse(&job.text, job.truncated, job.detect);
+            if !job.reply.send(Input::Parsed {
+                revision: job.revision,
+                generation: job.generation,
+                content: Arc::new(model),
+            }) {
                 break;
             }
         }
@@ -275,7 +298,7 @@ fn serve(
         lifecycle_settings(&settings),
         desktop.outputs(&fit, settings.behavior.max_visible as usize),
     );
-    let parse_work = content_worker(settings.links.auto_detect);
+    let parse_work = content_worker();
     let media = media::Runtime::new(&settings, stop.log.clone());
     let policy = storage::Policy::from_settings(&settings, valid_config);
     let storage = storage::Worker::spawn(
@@ -296,62 +319,89 @@ fn serve(
             }
         },
     );
-    let state = Rc::new(RefCell::new(Service {
-        connection: connection.clone(),
-        endpoint,
-        context: context.clone(),
-        engine,
-        stop: stop.clone(),
-        live_limit: settings.limits.max_notifications.min(usize::MAX as u64) as usize,
-        owners: BTreeMap::new(),
-        next_owner: 1,
-        ready: false,
-        frames,
-        ui,
-        authorizing: 0,
-        status: Default::default(),
-        hold_calls: BTreeMap::new(),
-        hold_serial: 0,
-        hold_ids,
-        safety,
-        focus_call: None,
-        pending_call: None,
-        pending_dirty: false,
-        storage,
-        saves: BTreeMap::new(),
-        storage_generation: 0,
-        purge: None,
-        purge_waiting: None,
-        recovery_after: 0,
-        recovering: policy.saving,
-        recovery_hidden: false,
-        pending_flight: None,
-        pending_mapped: BTreeSet::new(),
-        pending_visible: None,
-        present_pending: false,
-        capacity_at: None,
-        completions,
-        dirty: false,
-        epoch,
-        selection_epoch,
-        presentation_epoch,
-        flight: None,
-        mapped: BTreeSet::new(),
-        closed: VecDeque::new(),
-        deadline: None,
-        settings,
-        desktop,
-        fullscreen,
-        i3: None,
-        i3_rules: Vec::new(),
-        fit,
-        decorations: BTreeMap::new(),
-        parsed: BTreeMap::new(),
-        parsing: BTreeSet::new(),
-        parse_work,
-        media,
-        launches: BTreeMap::new(),
-    }));
+    let reload = reload::Reload::new(
+        config::current_config(),
+        completions.clone(),
+        stop.log.clone(),
+    );
+    let state = Rc::new_cyclic(|weak: &std::rc::Weak<RefCell<Service>>| {
+        let watch_changed: Rc<dyn Fn(u64)> = {
+            let weak = weak.clone();
+            Rc::new(move |watch_generation| {
+                if let Some(state) = weak.upgrade() {
+                    let mut s = state.borrow_mut();
+                    let callback = s.watch_changed.clone();
+                    s.reload.monitor_event(watch_generation, clock(), &callback);
+                    drop(s);
+                    Service::drive(&state);
+                }
+            })
+        };
+        RefCell::new(Service {
+            connection: connection.clone(),
+            endpoint,
+            context: context.clone(),
+            engine,
+            stop: stop.clone(),
+            owners: BTreeMap::new(),
+            next_owner: 1,
+            ready: false,
+            frames,
+            ui,
+            authorizing: 0,
+            status: Default::default(),
+            hold_calls: BTreeMap::new(),
+            hold_serial: 0,
+            hold_ids,
+            safety,
+            focus_call: None,
+            pending_call: None,
+            pending_dirty: false,
+            storage,
+            saves: BTreeMap::new(),
+            storage_generation: 0,
+            purge: None,
+            purge_waiting: None,
+            recovery_after: 0,
+            recovering: policy.saving,
+            recovery_hidden: false,
+            recovery_mode: settings.pending.recovery,
+            pending_flight: None,
+            pending_mapped: BTreeSet::new(),
+            pending_visible: None,
+            present_pending: false,
+            capacity_at: None,
+            completions,
+            dirty: false,
+            epoch,
+            selection_epoch,
+            presentation_epoch,
+            flight: None,
+            mapped: BTreeSet::new(),
+            closed: VecDeque::new(),
+            armed: None,
+            lifecycle_deadline: None,
+            reload,
+            watch_changed,
+            valid_config,
+            restart_pending: None,
+            config_generation: 0,
+            ui_settings: None,
+            content_generation: 0,
+            settings,
+            desktop,
+            fullscreen,
+            i3: None,
+            i3_rules: Vec::new(),
+            fit,
+            decorations: BTreeMap::new(),
+            parsed: BTreeMap::new(),
+            parsing: BTreeSet::new(),
+            parse_work,
+            media,
+            launches: BTreeMap::new(),
+        })
+    });
     let weak = Rc::downgrade(&state);
     let notification_object = connection
         .register_object(wire::PATH, &standard_info)
@@ -430,6 +480,13 @@ fn serve(
         service.i3 = Some(watcher);
         service.storage.configure(policy, true);
         service.ready = true;
+        let settings = service.settings.clone();
+        let callback = service.watch_changed.clone();
+        service
+            .reload
+            .settings(&settings.config, clock(), &callback);
+        drop(service);
+        Service::drive(&state);
         Ok(())
     })();
     if startup.is_ok() {
@@ -453,7 +510,7 @@ fn serve(
     for (_, cancel) in state.borrow().launches.values() {
         cancel.cancel();
     }
-    if let Some(source) = state.borrow_mut().deadline.take() {
+    if let Some((_, source)) = state.borrow_mut().armed.take() {
         source.destroy();
     }
     drop(names);
@@ -535,9 +592,14 @@ impl Service {
                 let replaces = core::Id::new(n.replaces_id);
                 // While X11 is stalled, terminal replies remain ordered. Keep
                 // the outstanding close records within the live ID budget.
+                let live_limit = service
+                    .settings
+                    .limits
+                    .max_notifications
+                    .min(usize::MAX as u64) as usize;
                 if replaces.is_none()
                     && !service.closed.is_empty()
-                    && service.engine.items().count() + service.closed.len() >= service.live_limit
+                    && service.engine.items().count() + service.closed.len() >= live_limit
                 {
                     service.capacity();
                     service.error(invocation, WireError::LimitsExceeded);
@@ -742,23 +804,45 @@ impl Service {
                 }
             }
             Input::SuppressionFailed => state.borrow().stop.fail(Event::DisplayUnavailable),
-            Input::Parsed(revision, content) => {
+            Input::Parsed {
+                revision,
+                generation,
+                content,
+            } => {
                 let mut s = state.borrow_mut();
-                s.parsing.remove(&revision);
-                if s.engine
-                    .item(revision.id)
-                    .is_some_and(|item| item.revision() == revision)
-                {
-                    s.parsed.insert(revision, content);
-                    s.dirty = true;
+                if generation == s.content_generation {
+                    s.parsing.remove(&revision);
+                    if s.engine
+                        .item(revision.id)
+                        .is_some_and(|item| item.revision() == revision)
+                    {
+                        s.parsed.insert(revision, content);
+                        s.dirty = true;
+                    }
                 }
                 drop(s);
                 Self::drive(state);
             }
-            Input::MediaDecoded(view, slot, result) => {
+            Input::Reloaded(validated) => Self::reload_finished(state, *validated),
+            Input::SettingsApplied(generation) => {
+                let mut s = state.borrow_mut();
+                if s.ui_settings
+                    .as_ref()
+                    .is_some_and(|current| current.generation == generation)
+                {
+                    if let Some((call, result)) =
+                        s.ui_settings.take().and_then(|current| current.reply)
+                    {
+                        call.return_value(Some(&wire_control::Reply::Reload(result).encode()));
+                    }
+                }
+                drop(s);
+                Self::drive(state);
+            }
+            Input::MediaDecoded(view, slot, serial, result) => {
                 let mut s = state.borrow_mut();
                 let Service { media, engine, .. } = &mut *s;
-                if media.done(engine, view, slot, result, clock()) {
+                if media.done(engine, view, slot, serial, result, clock()) {
                     s.dirty = true;
                 }
                 drop(s);
@@ -851,7 +935,11 @@ impl Service {
                 },
                 None,
             ),
-            Input::OpenLink { view, index } => Self::open_link(state, view, index),
+            Input::OpenLink {
+                view,
+                index,
+                content,
+            } => Self::open_link(state, view, index, &content),
         }
     }
 
@@ -987,7 +1075,7 @@ impl Service {
             .engine
             .recovered()
             .filter(|row| row.urgency == core::Urgency::Critical);
-        let mode = match self.settings.pending.recovery {
+        let mode = match self.recovery_mode {
             config::RecoveryMode::Silent => return,
             config::RecoveryMode::Summary => Recovery::Summary {
                 total,
@@ -1001,13 +1089,14 @@ impl Service {
         self.post(Command::Recover(mode));
     }
 
-    fn open_link(state: &Shared, view: core::View, index: usize) {
+    fn open_link(state: &Shared, view: core::View, index: usize, rendered: &Arc<content::Content>) {
         let uri = {
             let s = state.borrow();
             s.engine
                 .item(id(view))
                 .filter(|item| item.view() == Some(view) && item.confirmed() && !s.engine.locked())
                 .and_then(|_| s.parsed.get(&view.revision))
+                .filter(|model| Arc::ptr_eq(model, rendered))
                 .and_then(|body| body.links.get(index))
                 .and_then(|link| link.url.as_ref())
                 .filter(|url| content::permitted(url, &s.settings.links.allowed_schemes))
@@ -1296,7 +1385,7 @@ impl Service {
                         stop.fail(Event::ChannelFailure);
                     }
                 }
-                core::Effect::Deadline(next) => Self::deadline(state, next),
+                core::Effect::Deadline(next) => state.borrow_mut().lifecycle_deadline = next,
                 core::Effect::Selection {
                     view,
                     generation,
@@ -1433,6 +1522,13 @@ impl Service {
         if s.stop.requested() || !s.ready {
             return;
         }
+        let callback = s.watch_changed.clone();
+        let reload_available = s.ui_settings.is_none();
+        if !s.reload.tick(clock(), &callback, reload_available) {
+            s.stop.fail(Event::ChannelFailure);
+            return;
+        }
+        s.arm(state);
         control::publish(&mut s);
         s.pending_snapshot();
         while let Some(closed) = s.closed.front() {
@@ -1498,7 +1594,7 @@ impl Service {
             media.reconcile(engine);
             media.show_images(engine, parsed, settings, completions);
         }
-        if !s.dirty || s.flight.is_some() {
+        if !s.dirty || s.flight.is_some() || s.ui_settings.is_some() {
             return;
         }
         let Some(reply) = s.completions.reserve(true) else {
@@ -1553,6 +1649,8 @@ impl Service {
                     revision: *revision,
                     text,
                     truncated,
+                    detect: s.settings.links.auto_detect,
+                    generation: s.content_generation,
                     reply,
                 })
                 .is_err()
@@ -1598,37 +1696,214 @@ impl Service {
         }
     }
 
-    fn deadline(state: &Shared, next: Option<core::Deadline>) {
-        let mut s = state.borrow_mut();
-        if let Some(source) = s.deadline.take() {
+    fn arm(&mut self, state: &Shared) {
+        let next = [
+            self.lifecycle_deadline.map(|d| d.due),
+            self.reload.next_deadline(self.ui_settings.is_none()),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        if next == self.armed.as_ref().map(|(due, _)| *due) {
+            return;
+        }
+        if let Some((_, source)) = self.armed.take() {
             source.destroy();
         }
-        let Some(deadline) = next else {
-            return;
-        };
+        let Some(due) = next else { return };
         let weak = ThreadGuard::new(Rc::downgrade(state));
-        let duration = Duration::from_millis(
-            deadline
-                .due
-                .saturating_sub(clock())
-                .min(u64::from(u32::MAX)),
-        );
+        let duration = Duration::from_millis(due.saturating_sub(clock()).min(u64::from(u32::MAX)));
         let source = glib::source::timeout_source_new(
             duration,
             Some("grelot-deadline"),
             Priority::DEFAULT,
             move || {
                 if let Some(state) = weak.get_ref().upgrade() {
-                    state.borrow_mut().deadline.take();
-                    if !state.borrow().stop.requested() {
-                        Self::transition(&state, core::Event::Wake(deadline), None);
+                    let mut s = state.borrow_mut();
+                    s.armed.take();
+                    let now = clock();
+                    let wake = s.lifecycle_deadline.filter(|d| d.due <= now);
+                    let stopping = s.stop.requested();
+                    drop(s);
+                    if !stopping {
+                        if let Some(deadline) = wake {
+                            Self::transition(&state, core::Event::Wake(deadline), None);
+                        } else {
+                            Self::drive(&state);
+                        }
                     }
                 }
                 ControlFlow::Break
             },
         );
-        source.attach(Some(&s.context));
-        s.deadline = Some(source);
+        source.attach(Some(&self.context));
+        self.armed = Some((due, source));
+    }
+
+    fn reload_finished(state: &Shared, validated: reload::Validated) {
+        let mut s = state.borrow_mut();
+        let Some((call, candidate)) = s.reload.finish(validated, clock()) else {
+            drop(s);
+            Self::drive(state);
+            return;
+        };
+        match candidate {
+            Ok(candidate) => {
+                let effects = s.apply_settings(candidate.settings, call);
+                drop(s);
+                Self::consume(state, effects, None);
+            }
+            Err(problem) => {
+                s.stop.log.report(Event::ConfigRejected(problem));
+                if let Some(call) = call {
+                    s.error(call, WireError::InvalidConfig);
+                }
+                drop(s);
+            }
+        }
+        Self::drive(state);
+    }
+
+    fn apply_settings(
+        &mut self,
+        mut requested: config::Settings,
+        mut call: Option<DBusMethodInvocation>,
+    ) -> Vec<core::Effect> {
+        let previous = self.settings.clone();
+        let active = previous.behavior.icon_mode;
+        let wanted = requested.behavior.icon_mode;
+        let pending = (wanted != active).then(|| wire_control::IconChange {
+            active: wire_icon(active),
+            requested: wire_icon(wanted),
+        });
+        if pending != self.restart_pending && pending.is_some() {
+            self.stop.log.report(Event::RestartPending);
+        }
+        self.restart_pending = pending;
+        requested.behavior.icon_mode = active;
+        let applied = requested.changed_paths(&previous);
+        let acknowledge = |call: Option<DBusMethodInvocation>, applied, pending| {
+            if let Some(call) = call {
+                let reply = wire_control::Reply::Reload(wire_control::Reload {
+                    applied,
+                    restart_pending: pending,
+                });
+                call.return_value(Some(&reply.encode()));
+            }
+        };
+
+        if !self.valid_config
+            || previous.pending.persistent != requested.pending.persistent
+            || previous.pending.max_age_hours != requested.pending.max_age_hours
+            || previous.pending.max_saved_items != requested.pending.max_saved_items
+        {
+            self.storage
+                .configure(storage::Policy::from_settings(&requested, true), false);
+            if !requested.pending.persistent {
+                self.recovering = false;
+                self.recovery_hidden = true;
+            }
+        }
+        self.valid_config = true;
+        if applied.is_empty() {
+            acknowledge(call.take(), applied, pending);
+            return Vec::new();
+        }
+
+        let settings = Arc::new(requested);
+        let links = previous.links != settings.links;
+        let icons = previous.layout.icon_size != settings.layout.icon_size;
+        // Output preference belongs to the accepted revision. A route-only
+        // change does not invalidate measurements or pressed controls.
+        let layout_changed = applied
+            .iter()
+            .any(|path| path.starts_with("layout.") && path != "layout.output");
+        let measure = layout_changed
+            || previous.theme != settings.theme
+            || previous.progress != settings.progress
+            || previous.behavior.max_visible != settings.behavior.max_visible;
+        let reflow = measure
+            || previous.animation != settings.animation
+            || previous.behavior.fullscreen != settings.behavior.fullscreen
+            || previous.behavior.body_click_fallback != settings.behavior.body_click_fallback
+            || previous.keyboard != settings.keyboard
+            || links;
+        let mut canceled_launches = Vec::new();
+        if links {
+            // A launch already dispatched may have taken effect. Cancel any
+            // remaining work and ignore callbacks from the old policy.
+            for (_, (view, cancel)) in std::mem::take(&mut self.launches) {
+                cancel.cancel();
+                canceled_launches.push(view);
+            }
+        }
+        if previous.links.auto_detect != settings.links.auto_detect {
+            self.content_generation += 1;
+            self.parsed.clear();
+            self.parsing.clear();
+        }
+        self.media.configure(&previous, &settings);
+        self.settings = settings.clone();
+        self.reload
+            .settings(&settings.config, clock(), &self.watch_changed.clone());
+
+        if measure {
+            self.fit.clear();
+        }
+        let outputs = self.outputs();
+        let mut effects = self.engine.step(
+            clock(),
+            core::Event::Reconfigure {
+                settings: lifecycle_settings(&settings),
+                outputs,
+            },
+        );
+        for view in canceled_launches {
+            effects.extend(self.engine.step(
+                clock(),
+                core::Event::Pause {
+                    view,
+                    reason: core::Pause::Menu,
+                    active: false,
+                },
+            ));
+        }
+        if reflow || icons {
+            self.invalidate_frame();
+            self.config_generation += 1;
+            let generation = self.config_generation;
+            let Some(reply) = self.safety.reserve(true) else {
+                self.stop.fail(Event::ChannelFailure);
+                return effects;
+            };
+            self.post(Command::Configure {
+                settings,
+                generation,
+                reply,
+            });
+            self.ui_settings = Some(UiSettings {
+                generation,
+                reply: call.take().map(|call| {
+                    (
+                        call,
+                        wire_control::Reload {
+                            applied,
+                            restart_pending: pending,
+                        },
+                    )
+                }),
+            });
+        } else {
+            acknowledge(call.take(), applied, pending);
+        }
+        effects
+    }
+}
+
+fn wire_icon(icon: config::IconMode) -> wire::IconMode {
+    match icon {
+        config::IconMode::Multi => wire::IconMode::Multi,
+        config::IconMode::Static => wire::IconMode::Static,
     }
 }
 
@@ -1842,9 +2117,9 @@ mod tests {
                     let state = weak.upgrade()?;
                     {
                         let s = state.borrow();
-                        confirmed |= s.deadline.is_some() && s.mapped.contains(&id);
+                        confirmed |= s.lifecycle_deadline.is_some() && s.mapped.contains(&id);
                         if confirmed
-                            && s.deadline.is_none()
+                            && s.lifecycle_deadline.is_none()
                             && s.mapped.is_empty()
                             && s.engine.item(id)?.state() == core::State::Retained
                         {
@@ -1856,7 +2131,7 @@ mod tests {
                 {
                     let state = weak.upgrade()?;
                     let s = state.borrow();
-                    if !confirmed || s.deadline.is_some() || !s.mapped.is_empty() {
+                    if !confirmed || s.lifecycle_deadline.is_some() || !s.mapped.is_empty() {
                         return None;
                     }
                 }

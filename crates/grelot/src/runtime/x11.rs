@@ -274,6 +274,72 @@ impl Display {
             }
     }
 
+    pub fn configure(&mut self, settings: Arc<Settings>, input: &Port<Input>) -> Result<()> {
+        self.press = None;
+        self.recovery_press = None;
+        let links = self.settings.links != settings.links;
+        let animation = self.settings.animation != settings.animation;
+        let progress = self.settings.progress != settings.progress;
+        let at = now();
+        for entry in self.windows.values_mut() {
+            if links {
+                entry.state.preview = None;
+                if entry.state.prompt.take().is_some() {
+                    if entry.state.keyboard == Some(Target::Open)
+                        || entry.state.keyboard == Some(Target::Copy)
+                        || entry.state.keyboard == Some(Target::Cancel)
+                    {
+                        entry.state.keyboard = Some(Target::Body);
+                    }
+                    if let Some(view) = entry.toast.view {
+                        Self::pause(input, view, Pause::Menu, false);
+                    }
+                }
+            }
+            if animation {
+                let elapsed = at.saturating_sub(entry.motion.start);
+                let remaining = if settings.animation.enabled && entry.motion.duration > elapsed {
+                    let duration = settings.animation.reposition_duration_ms;
+                    duration.saturating_mul(entry.motion.duration - elapsed) / entry.motion.duration
+                } else {
+                    0
+                };
+                entry.motion = motion::path(
+                    entry.motion.sample(at),
+                    entry.motion.to,
+                    at,
+                    remaining,
+                    settings.animation.easing,
+                );
+            }
+            if animation || progress {
+                if let Some(tween) = entry.progress.as_mut() {
+                    *tween = Tween {
+                        from: tween.sample(at),
+                        to: tween.to,
+                        start: at,
+                        duration: if tween.running(at)
+                            && settings.progress.animate
+                            && settings.animation.enabled
+                        {
+                            settings.progress.animation_duration_ms
+                        } else {
+                            0
+                        },
+                        easing: settings.animation.easing,
+                    };
+                }
+            }
+        }
+        if animation && !settings.animation.enabled {
+            for entry in std::mem::take(&mut self.retiring) {
+                self.destroy(entry)?;
+            }
+        }
+        self.settings = settings;
+        self.hide_fullscreen(self.fullscreen.clone())
+    }
+
     pub fn hide_fullscreen(&mut self, fullscreen: BTreeSet<Output>) -> Result<()> {
         self.fullscreen = fullscreen;
         let hidden: Vec<_> = self
@@ -1289,6 +1355,7 @@ impl Display {
         press.send(Input::OpenLink {
             view: entry.toast.view.unwrap(),
             index,
+            content: entry.toast.content.clone(),
         });
     }
 
@@ -1644,7 +1711,12 @@ impl Events {
         *self.pending.borrow_mut() = Some(next);
     }
     pub fn animate(&self) {
-        let due = self.display.borrow().next_frame();
+        let due = {
+            let display = self.display.borrow();
+            (self.epoch.load(Ordering::Acquire) == display.last_epoch)
+                .then(|| display.next_frame())
+                .flatten()
+        };
         let mut active = self.motion.borrow_mut();
         if active
             .as_ref()
@@ -1666,12 +1738,19 @@ impl Events {
             move || {
                 let events = events.get_ref();
                 events.motion.borrow_mut().take();
-                if events.stop.requested() {
+                let mut display = events.display.borrow_mut();
+                if events.stop.requested()
+                    || events.epoch.load(Ordering::Acquire) != display.last_epoch
+                {
                     return ControlFlow::Break;
                 }
-                let result = events.display.borrow_mut().animate();
+                let result = display.animate();
+                drop(display);
                 if result.is_err() {
-                    if !events.stop.requested() {
+                    if !events.stop.requested()
+                        && events.epoch.load(Ordering::Acquire)
+                            == events.display.borrow().last_epoch
+                    {
                         events.stop.fail(Event::DisplayUnavailable);
                     }
                 } else {

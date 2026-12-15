@@ -198,7 +198,7 @@ pub fn validate(path: &Path, source: &str) -> Result<Candidate, Problem> {
     })
 }
 fn read(path: &Path) -> Result<Candidate, Problem> {
-    let source = fs::read_to_string(path).map_err(|e| Problem {
+    let problem = |e: std::io::Error| Problem {
         missing: e.kind() == std::io::ErrorKind::NotFound,
         path: path.into(),
         setting: "configuration".into(),
@@ -208,7 +208,13 @@ fn read(path: &Path) -> Result<Candidate, Problem> {
             "a readable UTF-8 file"
         },
         location: None,
-    })?;
+    };
+    let metadata = fs::metadata(path).map_err(problem)?;
+    if !metadata.is_file() {
+        return Err(problem(std::io::ErrorKind::InvalidInput.into()));
+    }
+    let source = fs::read_to_string(path).map_err(problem)?;
+
     validate(path, &source)
 }
 pub fn load(path: Option<&Path>) -> Result<Candidate, Problem> {

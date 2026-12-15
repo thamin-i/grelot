@@ -17,7 +17,7 @@ impl Engine {
 
     fn predecessor(&self, sender: Sender, notice: &Notice) -> Option<Id> {
         let tag = notice.tag.as_deref().filter(|s| !s.is_empty())?;
-        if !self.settings.stack_tags || notice.app_name.is_empty() {
+        if notice.app_name.is_empty() {
             return None;
         }
         self.items
@@ -69,6 +69,11 @@ impl Engine {
     ) -> Result<Revision, Error> {
         if notice.timeout < -1 {
             return Err(Error::InvalidArgs);
+        }
+        // A disabled tag remains unrecognized for the lifetime of this
+        // revision, even if a later configuration enables tag matching.
+        if !self.settings.stack_tags {
+            notice.tag = None;
         }
         let predecessor = if let Some(id) = replaces {
             let item = self.items.get(&id).ok_or(Error::StaleReplacement)?;
