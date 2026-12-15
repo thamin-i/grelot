@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320"
+     role="img" aria-labelledby="title">
+  <title id="title">Grelot</title>
+  <defs>
+    <linearGradient id="top" gradientUnits="userSpaceOnUse" x1="25" y1="8" x2="105" y2="78">
+      <stop stop-color="#6ce2fb"/>
+      <stop offset=".52" stop-color="#489cff"/>
+      <stop offset="1" stop-color="#4254ed"/>
+    </linearGradient>
+    <linearGradient id="bottom" gradientUnits="userSpaceOnUse" x1="40" y1="50" x2="106" y2="130">
+      <stop stop-color="#3386ff"/>
+      <stop offset=".55" stop-color="#404df4"/>
+      <stop offset="1" stop-color="#4533ca"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="320" fill="#07090e"/>
+  <g transform="translate(336 160) scale(1.03)">
+    <g transform="translate(0 -85) scale(1.31)">
+      <g transform="rotate(-30 64 68)" fill="url(#top)">
+        <path fill-rule="evenodd"
+              d="M12.62 62a2 2 0 0 1-1.98-2.31A54 54 0 0 1 46 17.09a18 18 0 0 1 36 0 54 54 0 0 1 35.36 42.6 2 2 0 0 1-1.98 2.31Z
+                 M55 14.76a9.04 9.04 0 0 1 18 0 54 54 0 0 0-18 0Z"/>
+        <path fill="url(#bottom)" d="M12.62 74h102.76a2 2 0 0 1 1.98 2.31 54 54 0 0 1-45.05 45.05 2 2 0 0 1-2.31-1.98v-12.99a12 12 0 1 0-12 0v12.99a2 2 0 0 1-2.31 1.98 54 54 0 0 1-45.05-45.05A2 2 0 0 1 12.62 74Z"/>
+      </g>
+    </g>
+    <g transform="translate(192 -51)" id="wordmark" fill="#f7f9ff" fill-rule="evenodd">
+      <path d="M98 49H52v14h28.5C78 78 67 87.5 50 87.5 30 87.5 17 73 17 52s13-35.5 33-35.5
+               c13 0 23 6 28.5 16L93 24C85 10 69 1 50 1 21 1 0 22.5 0 52s21 51 50 51
+               c28.5 0 48-20 48-49Z"/>
+      <path d="M108 101V28h16v13.5c4-10 12.5-15 25-15v16c-16.5-.6-24.5 7.5-24.5 24V101Z"/>
+      <path d="M224 69h-56c1.5 13 9.5 20.5 22 20.5 9.5 0 16-4 19.5-10.5l13 7.5
+               c-6 10.5-17.5 16.5-33 16.5-23 0-38.5-15.5-38.5-38.5S167 26 188.5 26
+               C211 26 225.5 42.5 224 69ZM168 57h39.5c-1.5-11-8.5-17.5-19-17.5S171 45 168 57Z"/>
+      <path d="M234 0h16.5v101H234Z"/>
+      <path d="M299.5 26C322 26 338 42.5 338 64.5S322 103 299.5 103 261 86.5 261 64.5 277 26 299.5 26Z
+               M299.5 40.5c-13 0-22 10-22 24s9 24 22 24 22-10 22-24-9-24-22-24Z"/>
+      <path d="M354 28V10l16.5-10v28H390v14h-19.5v34c0 8 3.5 11 11.5 11h8v14h-11
+               c-17 0-25-7.5-25-24V42h-13V28Z"/>
+    </g>
+  </g>
+</svg>
