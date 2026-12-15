@@ -123,6 +123,8 @@ pub struct Display {
     clipboard_owner: Window,
     clipboard: Option<String>,
     capacity: Option<interaction::Capacity>,
+    recovery: BTreeMap<Window, interaction::RecoveryCard>,
+    recovery_press: Option<(Window, u8, bool)>,
 }
 
 impl Display {
@@ -230,6 +232,8 @@ impl Display {
             clipboard_owner,
             clipboard: None,
             capacity: None,
+            recovery: BTreeMap::new(),
+            recovery_press: None,
         })
     }
     pub fn desktop(&self) -> &Desktop {
@@ -240,6 +244,7 @@ impl Display {
     }
     pub fn clear(&mut self) {
         self.close_capacity();
+        let _ = self.clear_recovery();
         self.press = None;
         for entry in std::mem::take(&mut self.windows)
             .into_values()
@@ -714,6 +719,7 @@ impl Display {
             .owner
             != 0;
         let (plans, fit) = self.plans(toasts)?;
+        self.fit_recovery(&plans)?;
         let at = now();
         // One geometric change invalidates a held control rather than letting
         // another view receive its release at the same coordinates.
@@ -1347,6 +1353,16 @@ impl Display {
                             self.cancel_overlay(input, Some((p.root_x.into(), p.root_y.into())));
                         }
                     }
+                }
+
+                XEvent::ButtonPress(e) if self.recovery.contains_key(&e.event) => {
+                    self.recovery_button(e)
+                }
+                XEvent::ButtonRelease(e) if self.recovery.contains_key(&e.event) => {
+                    self.recovery_release(e, input)?
+                }
+                XEvent::Expose(e) if e.count == 0 && self.recovery.contains_key(&e.window) => {
+                    self.paint_recovery(e.window)?
                 }
                 XEvent::ButtonPress(e)
                     if self.capacity.as_ref().is_some_and(|c| c.window == e.event) => {}

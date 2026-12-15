@@ -537,6 +537,7 @@ def test_m07_failed_uid_query_denies_state_and_mutation(tmp_path):
                 for method, signature, args in (
                     ("GetStatus","",()),("Dismiss","a{sv}",(target(id),)),
                     ("Focus","a{sv}",(target(id),)),("OpenPending","",()),
+                    ("PurgePending","b",(True,)),
                 ):
                     denied(await control(second,method,signature,*args),ERR+"AccessDenied")
                 assert not seen and not named("Grelot keyboard") and not named("Grelot Pending")

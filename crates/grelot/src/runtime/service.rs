@@ -1,6 +1,6 @@
 #[path = "control.rs"]
 mod control;
-use super::interaction::{Command, PendingRow};
+use super::interaction::{Command, PendingRow, PendingTarget, Recovery};
 use super::{
     Decoration, Draw, Input, Stop, Toast,
     channel::{Inbox, Port},
@@ -8,7 +8,7 @@ use super::{
     geometry::Desktop,
     id, media,
 };
-use crate::diagnostics::Event;
+use crate::{diagnostics::Event, storage};
 use gio::{DBusCallFlags, DBusConnection, DBusMethodInvocation, prelude::CancellableExt};
 use glib::{
     ControlFlow, MainContext, Priority, Source, Variant, thread_guard::ThreadGuard,
@@ -54,6 +54,14 @@ struct Service {
     focus_call: Option<(u64, DBusMethodInvocation)>,
     pending_call: Option<DBusMethodInvocation>,
     pending_dirty: bool,
+    storage: storage::Worker,
+    saves: BTreeMap<u64, (u64, core::Job)>,
+    storage_generation: u64,
+    purge: Option<Purge>,
+    purge_waiting: Option<(DBusMethodInvocation, u64)>,
+    recovery_after: core::Row,
+    recovering: bool,
+    recovery_hidden: bool,
     pending_flight: Option<BTreeSet<core::Id>>,
     pending_mapped: BTreeSet<core::Id>,
     pending_visible: Option<u64>,
@@ -78,6 +86,10 @@ struct Service {
     launches: BTreeMap<core::Id, (core::View, gio::Cancellable)>,
 }
 
+struct Purge {
+    call: DBusMethodInvocation,
+    cleared: super::channel::Permit<Input>,
+}
 struct ParseJob {
     revision: core::Revision,
     text: String,
@@ -154,6 +166,7 @@ pub(super) struct Link {
 pub(super) fn run(
     context: &MainContext,
     settings: Arc<config::Settings>,
+    valid_config: bool,
     desktop: Desktop,
     link: Link,
     stop: Stop,
@@ -169,7 +182,15 @@ pub(super) fn run(
     )
     .map_err(|_| Event::BusUnavailable)?;
     connection.set_exit_on_close(false);
-    let result = serve(context, settings, desktop, link, stop.clone(), &connection);
+    let result = serve(
+        context,
+        settings,
+        valid_config,
+        desktop,
+        link,
+        stop.clone(),
+        &connection,
+    );
     stop.request();
     flush(context, &connection);
     let _ = connection.close_sync(gio::Cancellable::NONE);
@@ -208,6 +229,7 @@ fn flush(context: &MainContext, connection: &DBusConnection) {
 fn serve(
     context: &MainContext,
     settings: Arc<config::Settings>,
+    valid_config: bool,
     desktop: Desktop,
     link: Link,
     stop: Stop,
@@ -239,6 +261,25 @@ fn serve(
     );
     let parse_work = content_worker(settings.links.auto_detect);
     let media = media::Runtime::new(&settings, stop.log.clone());
+    let policy = storage::Policy::from_settings(&settings, valid_config);
+    let storage = storage::Worker::spawn(
+        config::current_state(),
+        |input| content::parse(input, false, false).saved_body,
+        stop.log.clone(),
+        {
+            let stop = stop.clone();
+            let port = completions.clone();
+            move |result| {
+                while !stop.requested() {
+                    if let Some(reply) = port.reserve(true) {
+                        reply.send(Input::Storage(result));
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        },
+    );
     let state = Rc::new(RefCell::new(Service {
         connection: connection.clone(),
         endpoint,
@@ -256,6 +297,14 @@ fn serve(
         focus_call: None,
         pending_call: None,
         pending_dirty: false,
+        storage,
+        saves: BTreeMap::new(),
+        storage_generation: 0,
+        purge: None,
+        purge_waiting: None,
+        recovery_after: 0,
+        recovering: policy.saving,
+        recovery_hidden: false,
         pending_flight: None,
         pending_mapped: BTreeSet::new(),
         pending_visible: None,
@@ -334,7 +383,11 @@ fn serve(
     // activation request queued by the bus is dispatched after readiness.
     claim(connection, state.borrow().endpoint.name(), &stop)?;
     claim(connection, wire::NAME, &stop)?;
-    state.borrow_mut().ready = true;
+    {
+        let mut service = state.borrow_mut();
+        service.storage.configure(policy, true);
+        service.ready = true;
+    }
     #[cfg(test)]
     tests::schedule_loss(context, &state);
     let weak = Rc::downgrade(&state);
@@ -538,6 +591,25 @@ impl Service {
 
     fn input(state: &Shared, input: Input) {
         match input {
+            Input::Storage(result) => Self::storage_result(state, result),
+            Input::RecoveryCleared {
+                generation,
+                cleared,
+            } => {
+                let mut s = state.borrow_mut();
+                if s.storage_generation == generation {
+                    if let Some((call, count)) = s.purge_waiting.take() {
+                        s.storage.release(generation);
+                        if cleared {
+                            call.return_value(Some(
+                                &grelot_protocol::control::Reply::Removed(count).encode(),
+                            ));
+                        } else {
+                            s.error(call, WireError::StorageFailed);
+                        }
+                    }
+                }
+            }
             Input::Drawn {
                 epoch,
                 views,
@@ -721,6 +793,126 @@ impl Service {
             ),
             Input::OpenLink { view, index } => Self::open_link(state, view, index),
         }
+    }
+
+    fn purge(&mut self, call: DBusMethodInvocation) {
+        if self.purge.is_some() || self.purge_waiting.is_some() {
+            self.error(call, WireError::StorageFailed);
+            return;
+        }
+        let Some(cleared) = self.completions.reserve(true) else {
+            self.error(call, WireError::StorageFailed);
+            return;
+        };
+        self.storage_generation = self.storage.purge();
+        self.purge = Some(Purge { call, cleared });
+    }
+
+    fn storage_result(state: &Shared, result: storage::ResultEvent) {
+        match result {
+            storage::ResultEvent::Saved {
+                life,
+                serial,
+                saved,
+            } => {
+                let mut s = state.borrow_mut();
+                if s.saves
+                    .get(&life)
+                    .is_some_and(|(active, _)| *active == serial)
+                {
+                    let (_, job) = s.saves.remove(&life).unwrap();
+                    let effects = s
+                        .engine
+                        .step(clock(), core::Event::StorageResult { job, saved });
+                    drop(s);
+                    Self::consume(state, effects, None);
+                }
+            }
+            storage::ResultEvent::Page {
+                generation,
+                rows,
+                complete,
+            } => {
+                let mut s = state.borrow_mut();
+                if generation != s.storage_generation || !s.recovering {
+                    return;
+                }
+                if s.engine.locked() {
+                    s.recovery_hidden = true;
+                }
+                if let Some(last) = rows.last() {
+                    s.recovery_after = last.row;
+                    s.storage.page(last.row, generation);
+                }
+                s.recovering = !complete;
+                let effects = s.engine.step(clock(), core::Event::InstallRecovered(rows));
+                if complete && !s.recovery_hidden {
+                    s.present_recovery();
+                }
+                drop(s);
+                Self::consume(state, effects, None);
+            }
+            storage::ResultEvent::Removed(rows) => {
+                let mut s = state.borrow_mut();
+                let effects = s
+                    .engine
+                    .step(clock(), core::Event::RemoveRecovered(rows.clone()));
+                if !effects.is_empty() {
+                    s.post(Command::RemoveRecovery {
+                        rows,
+                        empty: s.engine.recovered().next().is_none(),
+                    });
+                }
+                drop(s);
+                Self::consume(state, effects, None);
+            }
+            storage::ResultEvent::Purged { generation, count } => {
+                let mut s = state.borrow_mut();
+                let Some(purge) = s.purge.take() else { return };
+                if let Some(count) = count {
+                    s.recovering = false;
+                    let rows = s.engine.recovered().map(|record| record.row).collect();
+                    let effects = s.engine.step(clock(), core::Event::RemoveRecovered(rows));
+                    s.post(Command::ClearRecovery {
+                        generation,
+                        reply: purge.cleared,
+                    });
+                    s.purge_waiting = Some((purge.call, count));
+                    drop(s);
+                    Self::consume(state, effects, None);
+                } else {
+                    s.storage.release(generation);
+                    if s.recovering {
+                        s.storage.page(s.recovery_after, generation);
+                    }
+                    s.error(purge.call, WireError::StorageFailed);
+                }
+            }
+        }
+        Self::drive(state);
+    }
+
+    fn present_recovery(&self) {
+        let total = self.engine.recovered().count();
+        if total == 0 || self.engine.locked() {
+            return;
+        }
+        let critical = self
+            .engine
+            .recovered()
+            .filter(|row| row.urgency == core::Urgency::Critical);
+        let mode = match self.settings.pending.recovery {
+            config::RecoveryMode::Silent => return,
+            config::RecoveryMode::Summary => Recovery::Summary {
+                total,
+                critical: critical.count(),
+            },
+            config::RecoveryMode::ReplayCritical => {
+                let limit = self.settings.behavior.max_visible as usize;
+                Recovery::Replay(critical.take(limit).cloned().collect())
+            }
+        };
+        self.post(Command::Recover(mode));
     }
 
     fn open_link(state: &Shared, view: core::View, index: usize) {
@@ -976,6 +1168,7 @@ impl Service {
                     media.first_display(engine, revision, clock(), completions);
                 }
                 core::Effect::HideAll(generation) => {
+                    state.borrow_mut().recovery_hidden = true;
                     state.borrow().post(Command::Suppress(generation))
                 }
                 core::Effect::StopAudio(generation) => {
@@ -1014,7 +1207,36 @@ impl Service {
                     state.borrow_mut().pending_dirty = true;
                 }
                 core::Effect::CapacityWarning => state.borrow_mut().capacity(),
-                // Media and persistence effects have their own integration phases.
+                core::Effect::Save {
+                    job,
+                    original_timestamp,
+                    lifetime,
+                } => {
+                    let mut s = state.borrow_mut();
+                    let accepted = s
+                        .engine
+                        .item(job.revision.id)
+                        .filter(|item| item.revision() == job.revision)
+                        .and_then(|item| {
+                            s.storage.save(lifetime, item.notice(), original_timestamp)
+                        });
+                    if let Some(serial) = accepted {
+                        s.saves.insert(lifetime, (serial, job));
+                    } else {
+                        s.saves.remove(&lifetime);
+                    }
+                }
+                core::Effect::InvalidateSaved(lifetime) => {
+                    let mut s = state.borrow_mut();
+                    s.saves.remove(&lifetime);
+                    s.storage.erase(lifetime);
+                }
+                core::Effect::DeleteRecovered(row) => {
+                    state.borrow().storage.delete(row);
+                }
+                core::Effect::DeleteRecoveredThrough(row) => {
+                    state.borrow().storage.delete_through(row)
+                }
                 _ => {}
             }
         }
@@ -1060,14 +1282,16 @@ impl Service {
             rows.sort_by_key(|item| std::cmp::Reverse(item.arrival()));
             rows.into_iter()
                 .map(|item| PendingRow {
-                    revision: item.revision(),
+                    target: PendingTarget::Live(item.revision()),
                     app: item.notice().app_name.clone(),
                     summary: item.notice().summary.clone(),
                     body: item.notice().body.clone(),
                     category: item.notice().category.clone(),
                     connected: item.owner().is_some(),
                     actions: item.notice().actions.clone(),
+                    original_timestamp: None,
                 })
+                .chain(self.engine.recovered().rev().map(PendingRow::recovered))
                 .collect()
         } else {
             if let Some(call) = self.pending_call.take() {
@@ -1075,7 +1299,11 @@ impl Service {
             }
             Vec::new()
         };
-        self.pending_flight = Some(rows.iter().map(|row| row.revision.id).collect());
+        self.pending_flight = Some(
+            rows.iter()
+                .filter_map(|row| row.target.live().map(|revision| revision.id))
+                .collect(),
+        );
         let present = std::mem::take(&mut self.present_pending);
         self.post(Command::Pending {
             generation,
@@ -1341,6 +1569,7 @@ fn lifecycle_settings(s: &config::Settings) -> core::Settings {
         default_timeout: s.behavior.default_timeout_ms as u32,
         critical_respect_timeout: s.behavior.critical_respect_timeout,
         stack_tags: s.compatibility.stack_tags,
+        persistent: s.pending.persistent,
         hover: match s.behavior.pause_on_hover {
             config::Hover::Always => core::Hover::Always,
             config::Hover::DefaultOnly => core::Hover::DefaultOnly,
@@ -1408,6 +1637,10 @@ mod tests {
         }
         if target == 3 {
             simulate_lock(ctx, state);
+            return;
+        }
+        if target == 4 {
+            simulate_recovery_lock(ctx, state);
             return;
         }
         let (bus, stop, name) = {
@@ -1591,6 +1824,64 @@ mod tests {
                 stop.fail(Event::NamesUnavailable);
             }
         });
+    }
+
+    fn simulate_recovery_lock(ctx: &MainContext, state: &Shared) {
+        Service::transition(state, core::Event::AutomaticLock(true), None);
+        let weak = Rc::downgrade(state);
+        ctx.spawn_local(async move {
+            let Some(state) = weak.upgrade() else { return };
+            let app = state.borrow().stop.clone();
+            for _ in 0..100 {
+                if !state.borrow().recovering {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(10)).await;
+            }
+            let hidden = || {
+                std::process::Command::new("xwininfo")
+                    .args(["-root", "-tree"])
+                    .output()
+                    .ok()
+                    .is_some_and(|tree| {
+                        tree.status.success()
+                            && !String::from_utf8_lossy(&tree.stdout).contains("Grelot recover")
+                    })
+            };
+            let restored = {
+                let s = state.borrow();
+                !s.recovering && s.engine.locked() && s.engine.recovered().count() == 2
+            };
+            if !restored || !hidden() {
+                app.fail(Event::ChannelFailure);
+                return;
+            }
+            Service::transition(&state, core::Event::AutomaticLock(false), None);
+            glib::timeout_future(Duration::from_millis(140)).await;
+            if state.borrow().engine.locked() || !hidden() {
+                app.fail(Event::ChannelFailure);
+                return;
+            }
+            VERIFIED.store(4, Ordering::Release);
+            println!("M08 two saved records loaded; recovery views stayed hidden through unlock");
+            app.request();
+        });
+    }
+
+    #[test]
+    #[ignore = "runs inside the isolated session bus and X11 fixture with a seeded store"]
+    fn saved_recovery_stays_hidden_during_startup_lock() {
+        INJECT.store(4, Ordering::Release);
+        VERIFIED.store(0, Ordering::Release);
+        let startup = config::startup(config::current_config().as_deref());
+        assert!(startup.allows_retention_cleanup());
+        let writer = crate::diagnostics::Writer::start(io::sink(), false);
+        assert!(crate::runtime::run(
+            startup.candidate.settings,
+            writer.sink.clone()
+        ));
+        assert!(writer.shutdown());
+        assert_eq!(VERIFIED.load(Ordering::Acquire), 4);
     }
 
     fn simulate_lock(ctx: &MainContext, state: &Shared) {

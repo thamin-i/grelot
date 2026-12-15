@@ -1113,6 +1113,58 @@ pub fn capacity(settings: &Settings, width: u16, height: u16) -> Result<Vec<u8>>
     Ok(surface.data()?.to_vec())
 }
 
+pub fn recovery_card(
+    settings: &Settings,
+    width: u16,
+    height: u16,
+    summary: &str,
+    text: &str,
+    replay: bool,
+) -> Result<Vec<u8>> {
+    let mut surface =
+        cairo::ImageSurface::create(cairo::Format::Rgb24, width.into(), height.into())?;
+    {
+        let c = cairo::Context::new(&surface)?;
+        let style = if replay {
+            &settings.theme.critical
+        } else {
+            &settings.theme.normal
+        };
+        source(&c, &style.background);
+        c.paint()?;
+        source(&c, &style.text);
+        let width = i32::from(width);
+        let title = label(&c, summary, style, (width - 20).max(1), true, Some(1));
+        block(&c, &title, 10, 8);
+        let body = label(
+            &c,
+            text,
+            style,
+            (width - 20).max(1),
+            false,
+            Some(if replay { 3 } else { 1 }),
+        );
+        block(&c, &body, 10, 30);
+        if !replay {
+            for (index, caption) in ["Open Pending", "Dismiss"].into_iter().enumerate() {
+                let area = Rect {
+                    x: 8 + index as i32 * (width / 2),
+                    y: 58,
+                    w: (width / 2 - 16).max(1),
+                    h: 26,
+                };
+                source(&c, &style.border);
+                radius_path(&c, area, 4);
+                c.fill()?;
+                source(&c, &style.text);
+                let button = label(&c, caption, style, (area.w - 8).max(1), false, Some(1));
+                block(&c, &button, area.x + 5, area.y + 3);
+            }
+        }
+    }
+    Ok(surface.data()?.to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

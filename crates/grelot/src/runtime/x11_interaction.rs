@@ -1,4 +1,5 @@
-use super::*;
+use super::{super::interaction::Recovery, *};
+use grelot_core::{Event as CoreEvent, Row};
 
 pub(super) struct Capacity {
     pub window: Window,
@@ -7,6 +8,15 @@ pub(super) struct Capacity {
     height: u16,
     pixels: Vec<u8>,
     pub until: u64,
+}
+
+pub(super) struct RecoveryCard {
+    pub window: Window,
+    gc: Gcontext,
+    pub row: Option<Row>,
+    pub output: Output,
+    pub rect: Rect,
+    pixels: Vec<u8>,
 }
 
 impl Display {
@@ -345,6 +355,272 @@ impl Display {
         self.redraw_local(input, epoch)
     }
 
+    pub fn show_recovery(&mut self, mode: Recovery) -> Result<()> {
+        self.clear_recovery()?;
+        let output = self.desktop.route(&self.settings.layout.output, None);
+        let Some(monitor) = self
+            .desktop
+            .monitors
+            .iter()
+            .find(|monitor| monitor.id == output)
+        else {
+            return Ok(());
+        };
+        let height = 94;
+        let position = self.settings.layout.position;
+        let gap = self.settings.layout.gap as i32;
+        let Some(lane) = geometry::lane(
+            monitor,
+            320,
+            self.settings.layout.margin as i32,
+            position,
+            height,
+        ) else {
+            return Ok(());
+        };
+        let occupied: Vec<_> = self
+            .windows
+            .values()
+            .filter(|w| w.toast.output == output)
+            .map(|w| w.placement)
+            .collect();
+        let limit = (self.settings.behavior.max_visible as usize).saturating_sub(occupied.len());
+        let cards: Vec<_> = match mode {
+            Recovery::Summary { total, critical } => vec![(
+                None,
+                "Saved Pending notifications".to_owned(),
+                format!("{total} recovered · {critical} critical"),
+            )],
+            Recovery::Replay(rows) => rows
+                .into_iter()
+                .take(limit)
+                .map(|row| (Some(row.row), row.summary, row.plain_body))
+                .collect(),
+        };
+        let mut offset = 0;
+        for (row, title, text) in cards {
+            let rect = loop {
+                if offset + height > lane.h {
+                    return Ok(());
+                }
+                let rect = Rect {
+                    x: lane.x,
+                    y: if geometry::bottom(position) {
+                        lane.bottom() - height - offset
+                    } else {
+                        lane.y + offset
+                    },
+                    w: lane.w,
+                    h: height,
+                };
+                offset += height + gap;
+                if !occupied.iter().any(|other| other.overlap(rect).is_some()) {
+                    break rect;
+                }
+            };
+            let mut pixels = layout::recovery_card(
+                &self.settings,
+                rect.w as u16,
+                rect.h as u16,
+                &title,
+                &text,
+                row.is_some(),
+            )?;
+            if self.swapped_bytes {
+                for pixel in pixels.chunks_exact_mut(4) {
+                    pixel.reverse();
+                }
+            }
+            let window = self.x.generate_id()?;
+            let gc = self.x.generate_id()?;
+            self.x
+                .create_window(
+                    COPY_FROM_PARENT as u8,
+                    window,
+                    self.root,
+                    coordinate(rect.x),
+                    coordinate(rect.y),
+                    rect.w as u16,
+                    rect.h as u16,
+                    0,
+                    WindowClass::INPUT_OUTPUT,
+                    0,
+                    &CreateWindowAux::new().override_redirect(1).event_mask(
+                        EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
+                    ),
+                )?
+                .check()?;
+            self.x.create_gc(gc, window, &CreateGCAux::new())?.check()?;
+            let name: &[u8] = if row.is_some() {
+                b"Grelot recovered critical"
+            } else {
+                b"Grelot recovery"
+            };
+            self.x
+                .change_property8(
+                    PropMode::REPLACE,
+                    window,
+                    AtomEnum::WM_NAME,
+                    AtomEnum::STRING,
+                    name,
+                )?
+                .check()?;
+            self.x
+                .change_property32(
+                    PropMode::REPLACE,
+                    window,
+                    self.atoms.kind,
+                    AtomEnum::ATOM,
+                    &[self.atoms.notification],
+                )?
+                .check()?;
+            self.recovery.insert(
+                window,
+                RecoveryCard {
+                    window,
+                    gc,
+                    row,
+                    output,
+                    rect,
+                    pixels,
+                },
+            );
+            self.x.map_window(window)?.check()?;
+            self.paint_recovery(window)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn paint_recovery(&self, window: Window) -> Result<()> {
+        if let Some(card) = self.recovery.get(&window) {
+            let stride = card.rect.w as usize * 4;
+            let rows = (self.x.maximum_request_bytes().saturating_sub(64) / stride).max(1);
+            for (index, chunk) in card.pixels.chunks(stride * rows).enumerate() {
+                self.x
+                    .put_image(
+                        ImageFormat::Z_PIXMAP,
+                        card.window,
+                        card.gc,
+                        card.rect.w as u16,
+                        (chunk.len() / stride) as u16,
+                        0,
+                        (index * rows) as i16,
+                        0,
+                        24,
+                        chunk,
+                    )?
+                    .check()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_card(&mut self, window: Window) -> Result<()> {
+        if let Some(card) = self.recovery.get(&window) {
+            self.x.destroy_window(window)?.check()?;
+            let _ = self.x.free_gc(card.gc)?.check();
+            self.recovery.remove(&window);
+        }
+        Ok(())
+    }
+
+    pub fn clear_recovery(&mut self) -> Result<()> {
+        self.recovery_press = None;
+        for window in self.recovery.keys().copied().collect::<Vec<_>>() {
+            self.remove_card(window)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_recovery(&mut self, rows: &[Row]) -> Result<()> {
+        let windows: Vec<_> = self
+            .recovery
+            .values()
+            .filter(|card| card.row.is_some_and(|row| rows.contains(&row)))
+            .map(|card| card.window)
+            .collect();
+        for window in windows {
+            self.remove_card(window)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn fit_recovery(&mut self, plans: &[Plan]) -> Result<()> {
+        let mut shown = BTreeMap::<Output, usize>::new();
+        let mut remove = Vec::new();
+        for card in self.recovery.values() {
+            let live = plans.iter().filter(|plan| plan.toast.output == card.output);
+            let overlaps = live
+                .clone()
+                .any(|plan| plan.rect.overlap(card.rect).is_some());
+            let monitor = self.desktop.monitors.iter().any(|monitor| {
+                monitor.id == card.output && monitor.rect.overlap(card.rect) == Some(card.rect)
+            });
+            let count = shown.entry(card.output).or_default();
+            if !monitor
+                || overlaps
+                || (card.row.is_some()
+                    && live.count() + *count >= self.settings.behavior.max_visible as usize)
+            {
+                remove.push(card.window);
+            } else if card.row.is_some() {
+                *count += 1;
+            }
+        }
+        for window in remove {
+            self.remove_card(window)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn recovery_button(&mut self, e: ButtonPressEvent) {
+        let Some(card) = self.recovery.get(&e.event) else {
+            return;
+        };
+        let above_buttons = e.event_y < 58;
+        let open = card.row.is_none() && e.detail == 1 && e.event_x < card.rect.w as i16 / 2;
+        self.recovery_press = match (card.row, e.detail) {
+            (Some(_), 3) | (None, 3) => Some((card.window, e.detail, false)),
+            (None, 1) if !above_buttons => Some((card.window, e.detail, open)),
+            _ => None,
+        };
+    }
+
+    pub(super) fn recovery_release(
+        &mut self,
+        e: ButtonReleaseEvent,
+        input: &Port<Input>,
+    ) -> Result<()> {
+        let Some((window, button, open)) = self.recovery_press.take() else {
+            return Ok(());
+        };
+        let Some(card) = self.recovery.get(&window) else {
+            return Ok(());
+        };
+        if (window, button) != (e.event, e.detail)
+            || e.event_x < 0
+            || e.event_y < 0
+            || e.event_x >= card.rect.w as i16
+            || e.event_y >= card.rect.h as i16
+            || (button == 1 && (e.event_y < 58 || open != (e.event_x < card.rect.w as i16 / 2)))
+        {
+            return Ok(());
+        }
+        let event = match card.row {
+            Some(row) => Some(CoreEvent::DismissReplay(row)),
+            None if open => Some(CoreEvent::OpenPending { request: 0 }),
+            None => None,
+        };
+        if card.row.is_none() {
+            self.remove_card(window)?;
+        }
+        if let Some(event) = event {
+            if let Some(reply) = input.reserve(true) {
+                reply.send(Input::Interaction(event));
+            }
+        }
+        Ok(())
+    }
     pub fn show_capacity(&mut self) -> Result<()> {
         if let Some(capacity) = &mut self.capacity {
             capacity.until = now() + 5000;

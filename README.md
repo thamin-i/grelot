@@ -35,13 +35,31 @@ The bus must have the X11 session's display and authorization environment.
   activate, Space to expand, Delete to dismiss and Escape to leave.
 - Run `grelotctl pending` to see and act on outstanding notifications,
   including queued and retained items. The list-wide dismissal acts on
-  live Pending items. `grelotctl dismiss --all` acts on the visible toasts.
+  all listed items. `grelotctl dismiss --all` acts on the visible toasts.
 - Run `grelotctl status --json` for a content-free snapshot and its revision.
 - Set an application tag and progress on send with `--tag` and `--progress`
   (0–100). Pass `--replaces-id` to update a known live ID.
 
-The example bindings in `support/i3/grelot.conf` are opt-in. Pending in this
-development build is in memory.
+The example bindings in `support/i3/grelot.conf` are opt-in.
+
+## Save Pending across restarts
+
+Pending stays in memory by default. To save outstanding nontransient messages,
+set `pending.persistent = true` in `grelot/config.toml` under your XDG
+configuration root and restart Grelot. Recovery defaults to a summary. Set
+`pending.recovery` to `silent` to restore directly into Pending, or to
+`replay-critical` for silent toasts for saved critical messages. Recovered
+messages are read-only and can be dismissed individually.
+
+Grelot keeps up to 1,000 saved entries for 168 hours by default. Set either
+`pending.max_age_hours` or `pending.max_saved_items` to `0` to disable that
+limit. The private database lives in `$XDG_STATE_HOME/grelot/pending.sqlite3`
+or `$HOME/.local/state/grelot/pending.sqlite3`. It can contain sensitive
+text and has no application-level encryption.
+
+Run `grelotctl pending purge` and confirm to delete saved entries. Scripts use
+`grelotctl pending purge --yes`. Purge preserves live notifications. SQLite
+secure deletion cannot erase copies in backups or guarantee physical erasure.
 
 ## Check your configuration
 
@@ -70,7 +88,7 @@ scripts/validate
 The first three commands need network access. Validation runs offline and
 stores each attempt in `.local/runs/`. Use `scripts/audit` with cargo-audit
 installed to check the lockfile separately. Check the distributions’ SQLite
-packages too, since the storage probe links against system SQLite.
+packages too, since saved Pending uses system SQLite.
 
 ## License
 

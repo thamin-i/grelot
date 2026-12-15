@@ -1,5 +1,10 @@
 //! GTK surfaces and keyboard input owned by the presentation context.
-use super::{Input, channel::Port, layout::Target, x11::Display};
+use super::{
+    Input,
+    channel::{Permit, Port},
+    layout::Target,
+    x11::Display,
+};
 use grelot_config::{Keyboard, Settings};
 use grelot_core::{self as core, Action, ActionSource, Id, Navigation, Revision, View};
 use gtk4::{gdk, prelude::*};
@@ -29,18 +34,76 @@ pub(super) enum Command {
         present: bool,
     },
     Capacity,
+    Recover(Recovery),
+    RemoveRecovery {
+        rows: Vec<core::Row>,
+        empty: bool,
+    },
+    ClearRecovery {
+        generation: u64,
+        reply: Permit<Input>,
+    },
     Suppress(u64),
+}
+
+pub(super) enum Recovery {
+    Summary { total: usize, critical: usize },
+    Replay(Vec<core::Recovered>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PendingTarget {
+    Live(Revision),
+    Recovered(core::Row),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PendingKey {
+    Live(Id),
+    Recovered(core::Row),
+}
+
+impl PendingTarget {
+    fn key(self) -> PendingKey {
+        match self {
+            Self::Live(revision) => PendingKey::Live(revision.id),
+            Self::Recovered(row) => PendingKey::Recovered(row),
+        }
+    }
+
+    pub fn live(self) -> Option<Revision> {
+        match self {
+            Self::Live(revision) => Some(revision),
+            Self::Recovered(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PendingRow {
-    pub revision: Revision,
+    pub target: PendingTarget,
     pub app: String,
     pub summary: String,
     pub body: String,
     pub category: Option<String>,
     pub connected: bool,
     pub actions: Vec<Action>,
+    pub original_timestamp: Option<u64>,
+}
+
+impl PendingRow {
+    pub fn recovered(row: &core::Recovered) -> Self {
+        Self {
+            target: PendingTarget::Recovered(row.row),
+            app: row.app_name.clone(),
+            summary: row.summary.clone(),
+            body: row.plain_body.clone(),
+            category: row.category.clone(),
+            connected: false,
+            actions: Vec::new(),
+            original_timestamp: Some(row.original_timestamp),
+        }
+    }
 }
 
 struct Panel {
@@ -55,7 +118,7 @@ struct Panel {
 struct List {
     window: gtk4::Window,
     rows: gtk4::ListBox,
-    entries: BTreeMap<Id, (PendingRow, gtk4::ListBoxRow)>,
+    entries: BTreeMap<PendingKey, (PendingRow, gtk4::ListBoxRow)>,
     dismiss_all: gtk4::Button,
     generation: Rc<Cell<u64>>,
 }
@@ -176,6 +239,20 @@ impl Controller {
             Command::Capacity => {
                 let _ = self.display.borrow_mut().show_capacity();
             }
+            Command::Recover(mode) => {
+                let _ = self.display.borrow_mut().show_recovery(mode);
+            }
+            Command::RemoveRecovery { rows, empty } => {
+                let mut display = self.display.borrow_mut();
+                let _ = if empty {
+                    display.clear_recovery()
+                } else {
+                    display.remove_recovery(&rows)
+                };
+            }
+            Command::ClearRecovery { generation, reply } => {
+                self.clear_recovery(generation, reply);
+            }
             Command::Suppress(generation) => {
                 self.selection.set(None);
                 self.shutdown();
@@ -183,6 +260,61 @@ impl Controller {
                 self.event(core::Event::UiSuppressed(generation));
             }
         }
+    }
+
+    fn clear_recovery(&self, generation: u64, reply: Permit<Input>) {
+        let cleared = self.display.borrow_mut().clear_recovery().is_ok();
+        let pending = self.pending.borrow_mut().as_mut().and_then(|list| {
+            let previous = list.entries.len();
+            list.entries.retain(|key, (_, row)| {
+                if matches!(key, PendingKey::Recovered(_)) {
+                    list.rows.remove(row);
+                    false
+                } else {
+                    true
+                }
+            });
+            list.dismiss_all.set_sensitive(!list.entries.is_empty());
+            (previous != list.entries.len() && list.window.is_mapped()).then(|| list.window.clone())
+        });
+        let Some((window, clock)) =
+            pending.and_then(|window| Some((window.clone(), window.frame_clock()?)))
+        else {
+            reply.send(Input::RecoveryCleared {
+                generation,
+                cleared,
+            });
+            return;
+        };
+        // GtkListBox removal schedules a redraw. Wait until the updated
+        // frame has painted, or the window has been unmapped.
+        let painted = Rc::new(Cell::new(false));
+        let handler = clock.connect_after_paint({
+            let painted = painted.clone();
+            move |_| painted.set(true)
+        });
+        clock.request_phase(gdk::FrameClockPhase::PAINT | gdk::FrameClockPhase::AFTER_PAINT);
+        let window = window.downgrade();
+        let mut reply = Some((reply, handler));
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        glib::timeout_add_local(Duration::from_millis(8), move || {
+            let mapped = window.upgrade().is_some_and(|window| window.is_mapped());
+            let removed = painted.get() || !mapped;
+            if !removed && std::time::Instant::now() < deadline {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(window) = window.upgrade() {
+                gtk4::prelude::WidgetExt::display(&window).sync();
+            }
+            if let Some((reply, handler)) = reply.take() {
+                clock.disconnect(handler);
+                reply.send(Input::RecoveryCleared {
+                    generation,
+                    cleared: cleared && removed,
+                });
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     fn hide_panel(&self, restore: bool) {
@@ -532,7 +664,7 @@ impl Controller {
         let initial = pending.is_none();
         let list = pending.get_or_insert_with(|| make_list(&self.input, generation));
         list.generation.set(generation);
-        let live: BTreeMap<_, _> = rows.iter().map(|r| (r.revision.id, r)).collect();
+        let live: BTreeMap<_, _> = rows.iter().map(|r| (r.target.key(), r)).collect();
         list.entries.retain(|id, (data, row)| {
             let keep = live.get(id).is_some_and(|current| *current == data);
             if !keep {
@@ -541,7 +673,7 @@ impl Controller {
             keep
         });
         for (index, data) in rows.into_iter().enumerate() {
-            list.entries.entry(data.revision.id).or_insert_with(|| {
+            list.entries.entry(data.target.key()).or_insert_with(|| {
                 let row = pending_row(&data, &self.input, generation);
                 list.rows.insert(&row, index as i32);
                 (data, row)
@@ -647,7 +779,7 @@ fn make_list(input: &Port<Input>, generation: u64) -> List {
         .build();
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     let toolbar = gtk4::HeaderBar::new();
-    let dismiss_all = gtk4::Button::with_label("Dismiss all live");
+    let dismiss_all = gtk4::Button::with_label("Dismiss all");
     dismiss_all.add_css_class("destructive-action");
     toolbar.pack_start(&dismiss_all);
     window.set_titlebar(Some(&toolbar));
@@ -714,12 +846,22 @@ fn pending_row(data: &PendingRow, input: &Port<Input>, generation: u64) -> gtk4:
     heading.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     heading.add_css_class("heading");
     column.append(&heading);
-    let details = [Some(data.app.as_str()), data.category.as_deref()]
-        .into_iter()
-        .flatten()
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let timestamp = data.original_timestamp.and_then(|ts| {
+        glib::DateTime::from_unix_local(i64::try_from(ts).ok()?)
+            .ok()?
+            .format("%x %X")
+            .ok()
+    });
+    let details = [
+        Some(data.app.as_str()),
+        data.category.as_deref(),
+        timestamp.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|value| !value.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
     if !details.is_empty() {
         let label = gtk4::Label::new(Some(&details));
         label.set_xalign(0.0);
@@ -729,10 +871,17 @@ fn pending_row(data: &PendingRow, input: &Port<Input>, generation: u64) -> gtk4:
     if !data.body.is_empty() {
         let expander = gtk4::Expander::new(Some("Message"));
         let body = data.body.clone();
+        let recovered = data.target.live().is_none();
         expander.connect_expanded_notify(move |details| {
             if details.is_expanded() && details.child().is_none() {
-                let model = super::content::parse(&body, false, false);
-                let label = gtk4::Label::new(Some(&model.text));
+                let view;
+                let text = if recovered {
+                    body.as_str()
+                } else {
+                    view = super::content::parse(&body, false, false);
+                    &view.text
+                };
+                let label = gtk4::Label::new(Some(text));
                 label.set_xalign(0.0);
                 label.set_selectable(true);
                 label.set_wrap(true);
@@ -748,21 +897,26 @@ fn pending_row(data: &PendingRow, input: &Port<Input>, generation: u64) -> gtk4:
     buttons.set_column_spacing(6);
     buttons.set_row_spacing(4);
     let dismiss = gtk4::Button::with_label("Dismiss");
-    let revision = data.revision;
+    let target = data.target;
     dismiss.connect_clicked({
         let input = input.clone();
         move |_| {
-            emit(
-                &input,
-                core::Event::DismissPending {
+            let event = match target {
+                PendingTarget::Live(revision) => core::Event::DismissPending {
                     revision,
                     generation,
                 },
-            )
+                PendingTarget::Recovered(row) => core::Event::DismissRecovered { row, generation },
+            };
+            emit(&input, event);
         }
     });
     buttons.insert(&dismiss, -1);
-    for action in &data.actions {
+    for (revision, action) in target
+        .live()
+        .into_iter()
+        .flat_map(|revision| data.actions.iter().map(move |action| (revision, action)))
+    {
         let label = if action.label.is_empty() && action.key == "default" {
             "Open"
         } else {

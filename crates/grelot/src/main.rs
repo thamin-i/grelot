@@ -21,10 +21,15 @@ fn main() -> ExitCode {
     let panic_sink = writer.sink.clone();
     std::panic::set_hook(Box::new(move |_| panic_sink.report(Event::Panic)));
     let config = grelot_config::startup(grelot_config::current_config().as_deref());
+    let valid_config = config.allows_retention_cleanup();
     if let grelot_config::Origin::Invalid(problem) = config.origin {
         writer.sink.report(Event::ConfigFallback(problem));
     }
-    let success = grelot::runtime::run(config.candidate.settings, writer.sink.clone());
+    let success = grelot::runtime::run_with_config(
+        config.candidate.settings,
+        valid_config,
+        writer.sink.clone(),
+    );
     writer.shutdown();
     if success {
         ExitCode::SUCCESS

@@ -329,6 +329,8 @@ pub enum Event {
         generation: u64,
     },
     InstallRecovered(Vec<Recovered>),
+    RemoveRecovered(Vec<Row>),
+    DismissReplay(Row),
     DismissRecovered {
         row: Row,
         generation: u64,
@@ -438,5 +440,6 @@ pub enum Effect {
     /// Use the lifetime key (original arrival serial) in the storage worker.
     InvalidateSaved(u64),
     DeleteRecovered(Row),
+    DeleteRecoveredThrough(Row),
     Deadline(Option<crate::Deadline>),
 }

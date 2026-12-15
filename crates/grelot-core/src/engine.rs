@@ -148,7 +148,7 @@ impl Engine {
     pub fn pending(&self) -> impl Iterator<Item = &Item> {
         self.items().filter(|item| !item.notice.transient)
     }
-    pub fn recovered(&self) -> impl Iterator<Item = &Recovered> {
+    pub fn recovered(&self) -> impl DoubleEndedIterator<Item = &Recovered> {
         self.recovered.values()
     }
     pub fn stack(&self, output: Output) -> &[View] {

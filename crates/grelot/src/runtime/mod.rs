@@ -92,6 +92,11 @@ enum Input {
         generation: u64,
         event: Box<Input>,
     },
+    Storage(crate::storage::ResultEvent),
+    RecoveryCleared {
+        generation: u64,
+        cleared: bool,
+    },
     PendingDrawn {
         generation: Option<u64>,
         opened: bool,
@@ -139,6 +144,10 @@ impl Stop {
 }
 
 pub fn run(settings: Settings, log: Sink) -> bool {
+    run_with_config(settings, true, log)
+}
+
+pub fn run_with_config(settings: Settings, valid_config: bool, log: Sink) -> bool {
     let settings = Arc::new(settings);
     let Ok(Ok(display)) = std::panic::catch_unwind(|| x11::Display::open(settings.clone())) else {
         log.report(Event::DisplayUnavailable);
@@ -245,6 +254,7 @@ pub fn run(settings: Settings, log: Sink) -> bool {
                 service::run(
                     &service,
                     settings,
+                    valid_config,
                     desktop,
                     service::Link {
                         frames: outgoing,

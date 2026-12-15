@@ -63,6 +63,10 @@ fn dispatch(state: &Shared, request: Request, invocation: DBusMethodInvocation) 
         return;
     }
     let mut s = state.borrow_mut();
+    if request == Request::PurgePending {
+        s.purge(invocation);
+        return;
+    }
     let event = match translate(&s, request) {
         Ok(Some(event)) => event,
         Ok(None) => {

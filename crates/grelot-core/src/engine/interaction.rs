@@ -368,6 +368,9 @@ impl Engine {
                     for &id in &victims {
                         self.dismiss(id, &victims, effects);
                     }
+                    if let Some((&last, _)) = self.recovered.last_key_value() {
+                        effects.push(Effect::DeleteRecoveredThrough(last));
+                    }
                 }
             }
             Event::InstallRecovered(rows) => {
@@ -376,9 +379,22 @@ impl Engine {
                 }
                 effects.push(Effect::PendingChanged);
             }
-            Event::DismissRecovered { row, generation } => {
-                if self.pending_input(generation) && self.recovered.remove(&row).is_some() {
+            Event::RemoveRecovered(rows) => {
+                let mut changed = false;
+                for row in rows {
+                    changed |= self.recovered.remove(&row).is_some();
+                }
+                if changed {
                     effects.push(Effect::PendingChanged);
+                }
+            }
+            Event::DismissRecovered { row, generation } => {
+                if self.pending_input(generation) && self.recovered.contains_key(&row) {
+                    effects.push(Effect::DeleteRecovered(row));
+                }
+            }
+            Event::DismissReplay(row) => {
+                if !self.locked() && self.recovered.contains_key(&row) {
                     effects.push(Effect::DeleteRecovered(row));
                 }
             }
