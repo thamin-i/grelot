@@ -51,6 +51,14 @@ pub struct RemoteError {
 impl Failure {
     /// Accept only the D-Bus error header. A remote body is never needed.
     pub fn remote(endpoint: &Endpoint, name: &str) -> Self {
+        Self::remote_header(Some(endpoint), name)
+    }
+
+    pub fn standard_error(name: &str) -> Self {
+        Self::remote_header(None, name)
+    }
+
+    fn remote_header(endpoint: Option<&Endpoint>, name: &str) -> Self {
         if name.contains('\0') || !gio::dbus_is_interface_name(name) {
             return Self::Local(Category::Failed);
         }
@@ -70,7 +78,7 @@ impl Failure {
                 (Error::InvalidConfig, Category::InvalidConfig),
             ]
             .into_iter()
-            .find(|(e, _)| e.name(endpoint) == name)
+            .find(|(e, _)| endpoint.is_some_and(|endpoint| e.name(endpoint) == name))
             .map_or(Category::Failed, |(_, cat)| cat),
         };
         Self::Remote(RemoteError {

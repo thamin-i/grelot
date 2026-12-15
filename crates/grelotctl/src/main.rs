@@ -1,7 +1,8 @@
+mod send;
 #[path = "../../../support/streams.rs"]
 mod streams;
 use grelotctl::{Category, Failure, Success, guarded};
-use std::{ffi::OsStr, process::ExitCode};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     // SAFETY: first operation in the process, before any worker or bus setup.
@@ -13,12 +14,18 @@ fn main() -> ExitCode {
     args.retain(|a| a != "--json");
     let json = n != args.len();
     let output = guarded(json, || {
-        if n - args.len() > 1 || args != [OsStr::new("config"), OsStr::new("validate")] {
+        if n - args.len() > 1 {
             return Err(Failure::Local(Category::Usage));
         }
-        grelot_config::load(grelot_config::current_config().as_deref())
-            .map(|_| Success::Done)
-            .map_err(Failure::Config)
+        match args.as_slice() {
+            [config, validate] if config == "config" && validate == "validate" => {
+                grelot_config::load(grelot_config::current_config().as_deref())
+                    .map(|_| Success::Done)
+                    .map_err(Failure::Config)
+            }
+            [command, rest @ ..] if command == "send" => send::run(rest),
+            _ => Err(Failure::Local(Category::Usage)),
+        }
     });
     ExitCode::from(output.write(&mut out, &mut err))
 }

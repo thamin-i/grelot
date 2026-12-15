@@ -30,8 +30,23 @@ impl Fault {
     }
 }
 
+pub struct UniqueOwner(String);
+
+impl UniqueOwner {
+    pub fn new(name: String) -> Option<Self> {
+        (name.len() <= 255 && !name.contains('\0') && gio::dbus_is_unique_name(&name))
+            .then_some(Self(name))
+    }
+}
+
 pub enum Event {
-    Unavailable,
+    DisplayUnavailable,
+    BusUnavailable,
+    NameLost,
+    NameConflict(UniqueOwner),
+    NamesUnavailable,
+    ChannelFailure,
+    CapacityWarning,
     Panic,
     ConfigFallback(grelot_config::Problem),
     Failure(Fault),
@@ -139,8 +154,21 @@ impl<W: Write> Worker<W> {
                 }
             },
             Event::Recovered(f) => self.flush_fault(f),
-            Event::Unavailable => {
-                self.line("ERROR service unavailable Development build has no service.")
+            Event::DisplayUnavailable => self.line("ERROR display unavailable X11 unavailable."),
+            Event::BusUnavailable => self.line("ERROR bus unavailable Session bus unavailable."),
+            Event::NameConflict(owner) => self.line(&format!(
+                "ERROR bus name_conflict Existing owner {}.",
+                owner.0
+            )),
+            Event::NameLost => self.line("ERROR bus name_lost Service name lost."),
+            Event::NamesUnavailable => {
+                self.line("ERROR bus names_unavailable Unable to acquire the service names.")
+            }
+            Event::ChannelFailure => {
+                self.line("ERROR runtime channel_failed Presentation channel unavailable.")
+            }
+            Event::CapacityWarning => {
+                self.line("WARN lifecycle capacity Notification capacity exceeded.")
             }
             Event::Panic => self.line("ERROR runtime panic Internal failure."),
             Event::ConfigFallback(problem) => {

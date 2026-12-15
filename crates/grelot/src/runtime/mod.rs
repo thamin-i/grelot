@@ -1,0 +1,193 @@
+//! The main context owns X11. A separate service context owns the bus and engine.
+mod channel;
+mod service;
+mod x11;
+
+use crate::diagnostics::{Event, Sink};
+use gio::prelude::SocketExt;
+use glib::{ControlFlow, MainContext, MainLoop, Priority};
+use grelot_config::Settings;
+use grelot_core::{Id, View};
+use std::{
+    cell::RefCell,
+    os::fd::OwnedFd,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
+
+pub(super) const OUTPUT: u64 = 1;
+
+#[derive(Clone)]
+struct Toast {
+    view: View,
+    lifetime: u64,
+    app: String,
+    summary: String,
+    body: String,
+}
+struct Draw {
+    toasts: Vec<Toast>,
+    epoch: u64,
+    reply: channel::Permit<Input>,
+}
+enum Input {
+    Drawn(Vec<View>),
+    Dismiss(View),
+}
+
+#[derive(Clone)]
+struct Stop {
+    requested: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
+    ui: MainLoop,
+    service: MainLoop,
+    log: Sink,
+    x_socket: Arc<OwnedFd>,
+}
+impl Stop {
+    fn fail(&self, event: Event) {
+        self.failed.store(true, Ordering::Release);
+        self.log.report(event);
+        self.request();
+    }
+    fn request(&self) {
+        if self.requested.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Waking GLib alone cannot interrupt an X11 round trip against a
+        // grabbed server. Shut down the socket through a duplicate descriptor.
+        if let Ok(fd) = self.x_socket.try_clone() {
+            if let Ok(socket) = gio::Socket::from_fd(fd) {
+                let _ = socket.shutdown(true, true);
+            }
+        }
+        for loop_ in [&self.ui, &self.service] {
+            let loop_ = loop_.clone();
+            let context = loop_.context();
+            glib::source::idle_source_new(Some("grelot-stop"), Priority::HIGH, move || {
+                loop_.quit();
+                ControlFlow::Break
+            })
+            .attach(Some(&context));
+        }
+    }
+    fn requested(&self) -> bool {
+        self.requested.load(Ordering::Acquire)
+    }
+}
+
+pub fn run(settings: Settings, log: Sink) -> bool {
+    let Ok(Ok(display)) = std::panic::catch_unwind(|| x11::Display::open(&settings.layout)) else {
+        log.report(Event::DisplayUnavailable);
+        return false;
+    };
+    let Ok(x_socket) = display.socket() else {
+        log.report(Event::DisplayUnavailable);
+        return false;
+    };
+    let slots = display.slots();
+    let ui = MainContext::default();
+    let service = MainContext::new();
+    let stop = Stop {
+        requested: Arc::new(AtomicBool::new(false)),
+        failed: Arc::new(AtomicBool::new(false)),
+        ui: MainLoop::new(Some(&ui), false),
+        service: MainLoop::new(Some(&service), false),
+        log,
+        x_socket: Arc::new(x_socket),
+    };
+    let Ok((outgoing, draws)) = channel::pair::<Draw>() else {
+        stop.fail(Event::ChannelFailure);
+        return false;
+    };
+    let Ok((incoming, events)) = channel::pair::<Input>() else {
+        stop.fail(Event::ChannelFailure);
+        return false;
+    };
+    let display = Rc::new(RefCell::new(display));
+    let epoch = Arc::new(AtomicU64::new(0));
+    let (x_events, event_source) =
+        x11::Events::attach(&ui, display.clone(), incoming.clone(), stop.clone());
+    let draw_source = draws.attach(&ui, {
+        let display = display.clone();
+        let stop = stop.clone();
+        let epoch = epoch.clone();
+        let x_events = x_events.clone();
+        move |draw| {
+            if stop.requested() {
+                return;
+            }
+            let result = display.borrow_mut().draw(&draw.toasts, || {
+                epoch.load(Ordering::Acquire) == draw.epoch && !stop.requested()
+            });
+            match result {
+                Ok(views) => {
+                    if !draw.reply.send(Input::Drawn(views)) {
+                        stop.fail(Event::ChannelFailure);
+                    }
+                    x_events.schedule();
+                }
+                Err(_) if !stop.requested() => stop.fail(Event::DisplayUnavailable),
+                Err(_) => {}
+            }
+        }
+    });
+    let signal_sources = [libc::SIGINT, libc::SIGTERM].map(|signal| {
+        let stop = stop.clone();
+        let source = glib::source::unix_signal_source_new(
+            signal,
+            Some("grelot-signal"),
+            Priority::HIGH,
+            move || {
+                stop.request();
+                ControlFlow::Break
+            },
+        );
+        source.attach(Some(&service));
+        source
+    });
+
+    let worker_stop = stop.clone();
+    let worker = std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            service.with_thread_default(|| {
+                service::run(
+                    &service,
+                    settings,
+                    slots,
+                    service::Link {
+                        frames: outgoing,
+                        completions: incoming,
+                        events,
+                        epoch,
+                    },
+                    worker_stop.clone(),
+                )
+            })
+        }));
+        match result {
+            Ok(Ok(Ok(()))) => worker_stop.request(),
+            Ok(Ok(Err(e))) => worker_stop.fail(e),
+            _ => worker_stop.fail(Event::BusUnavailable),
+        }
+    });
+    stop.ui.run();
+    for source in [&event_source, &draw_source]
+        .into_iter()
+        .chain(signal_sources.iter())
+    {
+        source.destroy();
+    }
+    x_events.cancel();
+    // All window resources are owned by this connection.
+    display.borrow_mut().clear();
+    stop.request();
+    worker.join().is_ok() && !stop.failed.load(Ordering::Acquire)
+}
+
+fn id(view: View) -> Id {
+    view.revision.id
+}

@@ -16,8 +16,11 @@ fn main() -> ExitCode {
     if let grelot_config::Origin::Invalid(problem) = config.origin {
         writer.sink.report(Event::ConfigFallback(problem));
     }
-    // Real service ownership begins at M04.
-    writer.sink.report(Event::Unavailable);
+    let success = grelot::runtime::run(config.candidate.settings, writer.sink.clone());
     writer.shutdown();
-    ExitCode::FAILURE
+    if success {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

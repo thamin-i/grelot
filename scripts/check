@@ -26,6 +26,6 @@ cargo build --locked -p grelotctl
 cargo build --locked --workspace --all-targets
 cargo test --locked --workspace --all-targets -- --show-output
 cargo clippy --locked --all-targets --workspace -- -D warnings
-scripts/session --tb=short
+scripts/session --tb=short --capture=tee-sys
 python3 scripts/verify_probes.py "$CARGO_TARGET_DIR/probes.xml"
 

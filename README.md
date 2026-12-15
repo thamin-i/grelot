@@ -1,8 +1,32 @@
 # Grelot
 
 A notification daemon for i3 on X11, written in Rust. This early development
-build supports offline configuration checks. Desktop notification delivery
-is still in development.
+build displays passive plain-text toasts on one X11 output. Right-click a
+toast to dismiss it.
+
+## Run the development build
+
+In an X11 session with a session bus, build the daemon and CLI and start Grelot.
+
+```sh
+cargo build --locked -p grelot -p grelotctl
+target/debug/grelot
+```
+
+From another terminal, send a toast with `target/debug/grelotctl send "Hello"`.
+An optional second argument supplies the body. Add `--json` for the
+notification ID in a JSON object.
+
+Grelot requires both session-bus names to be available. The development
+Control1 name is `io.github.grelot_development.Grelot.Control1`. Set
+`GRELOT_CONTROL_OWNER` at build time to change its owner component.
+The current build advertises plain-text body support.
+
+For optional activation, use the standard D-Bus service template under
+`support/dbus/`. Substitute a correctly quoted absolute path to the
+daemon for `@GRELOT_EXEC@` and install the rendered
+`org.freedesktop.Notifications.service` in the session bus's service directory.
+The bus must have the X11 session's display and authorization environment.
 
 ## Check your configuration
 
