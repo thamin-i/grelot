@@ -648,3 +648,30 @@ pending.recovery="summary"
                     await let_status(bus, lambda s: s["pending_count"] == 2)
                     wait_for(lambda: len(named("Grelot recovered critical")) == 2)
     asyncio.run(run())
+
+
+def test_m10_reload_expansion_duration_applies_to_both_directions(tmp_path):
+    async def run():
+        base = """config.auto_reload=false
+animation.appear="none"
+animation.dismiss="none"
+animation.reposition_duration_ms=0
+animation.expand_duration_ms=0
+animation.easing="linear"
+"""
+        env = environment(tmp_path, base)
+        path = config_file(env)
+        async with clients() as (bus,), daemon(env, bus):
+            id_ = await send(bus, "Still live", "A line for existing window geometry\n" * 50)
+            window, = wait_for(mapped_windows)
+            height = lambda: rectangle(window)[3]
+            collapsed = height()
+            replace(path, base.replace("expand_duration_ms=0", "expand_duration_ms=1100"))
+            assert await reload(bus) == (["animation.expand_duration_ms"], {})
+            for growing in (True, False):
+                assert result(await control(bus, "ToggleExpand", "a{sv}", target(id_))) == []
+                wait_for(lambda: collapsed + 24 < height() < 575, seconds=.85)
+                wait_for(lambda: height() == (600 if growing else collapsed))
+                assert mapped_windows() == [window]
+            assert result(await exchange(bus, "CloseNotification", "u", [id_])) == []
+    asyncio.run(run())

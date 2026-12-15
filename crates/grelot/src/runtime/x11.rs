@@ -62,6 +62,7 @@ struct WindowView {
     state: Interaction,
     layout: Prepared,
     placement: Rect,
+    placed_expanded: bool,
     sample: Sample,
     motion: Tween<Sample>,
     progress: Option<Tween<f64>>,
@@ -596,6 +597,7 @@ impl Display {
             window,
             gc,
             toast: plan.toast,
+            placed_expanded: plan.state.expanded,
             state: plan.state,
             layout: plan.layout,
             placement: plan.rect,
@@ -773,7 +775,7 @@ impl Display {
     fn update(&self, entry: &mut WindowView, plan: Plan, at: u64) -> Result<()> {
         let s = &self.settings;
         let replaced = entry.toast.view != plan.toast.view;
-        let expanding = entry.state.expanded != plan.state.expanded;
+        let expanding = entry.placed_expanded != plan.state.expanded;
         if (replaced && !Arc::ptr_eq(&entry.toast.frames, &plan.toast.frames))
             || (entry.toast.frames.is_empty() && !plan.toast.frames.is_empty())
         {
@@ -808,6 +810,7 @@ impl Display {
             entry.motion = motion::path(entry.sample, goal, at, duration, s.animation.easing);
         }
         entry.placement = plan.rect;
+        entry.placed_expanded = plan.state.expanded;
         let radius = entry.layout.radius;
         entry.layout = plan.layout;
         entry.state = plan.state;
