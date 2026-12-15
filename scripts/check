@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C.UTF-8
+umask 077
+. /etc/os-release
+case "$ID:$VERSION_ID" in
+    debian:13|ubuntu:26.04) ;;
+    *) echo "Unsupported qualification environment" >&2; exit 2 ;;
+esac
+mkdir -p "$CARGO_TARGET_DIR"
+echo "$PRETTY_NAME $(uname -m)"
+rustc -Vv
+cargo -V
+cargo clippy -V
+cargo fmt --version
+i3 --version
+sha256sum Cargo.lock
+find crates experiments tests scripts m01env -type f ! -name '*.pyc' -print0 | sort -z | xargs -0 sha256sum | sha256sum
+for package in gtk4 glib-2.0 gio-2.0 cairo pangocairo sqlite3 libpulse libseccomp; do
+    echo "$package $(pkg-config --modversion "$package")"
+done
+dpkg-query -W python3-pytest python3-dbus-next xvfb dbus-daemon pulseaudio pipewire-pulse wireplumber libsqlite3-0
+cargo fmt --all -- --check
+python3 scripts/boundaries.py
+cargo build --locked -p grelotctl
+cargo build --locked --workspace --all-targets
+cargo test --locked --workspace --all-targets
+cargo clippy --locked --all-targets --workspace -- -D warnings
+scripts/session --tb=short
+python3 scripts/verify_probes.py "$CARGO_TARGET_DIR/probes.xml"
+

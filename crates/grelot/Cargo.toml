@@ -1,0 +1,64 @@
+[package]
+name = "grelot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+license-file.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+grelot-core.workspace = true
+grelot-config.workspace = true
+grelot-protocol.workspace = true
+gio.workspace = true
+
+[dev-dependencies]
+glib.workspace = true
+gtk4.workspace = true
+cairo-rs.workspace = true
+pangocairo.workspace = true
+x11rb.workspace = true
+image.workspace = true
+resvg.workspace = true
+libc.workspace = true
+libpulse-binding.workspace = true
+symphonia.workspace = true
+rusqlite.workspace = true
+roxmltree.workspace = true
+url.workspace = true
+
+[[example]]
+name = "contexts"
+path = "../../experiments/contexts.rs"
+
+[[example]]
+name = "wire"
+path = "../../experiments/wire.rs"
+
+[[example]]
+name = "toast"
+path = "../../experiments/toast.rs"
+
+[[example]]
+name = "panel"
+path = "../../experiments/panel.rs"
+
+[[example]]
+name = "decoder"
+path = "../../experiments/decoder.rs"
+
+[[example]]
+name = "sound"
+path = "../../experiments/sound.rs"
+
+[[example]]
+name = "storage"
+path = "../../experiments/storage.rs"
+
+[[test]]
+name = "content_candidate"
+path = "../../experiments/content.rs"

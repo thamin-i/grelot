@@ -1,0 +1,9 @@
+#!/bin/bash
+# Keep the raw exit status. Advisory interpretation belongs in the dated review.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ "$#" -gt 0 ]; then
+    cargo audit --db "$1" --no-fetch --json
+else
+    cargo audit --json
+fi

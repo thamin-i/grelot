@@ -1,0 +1,38 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85.1"
+publish = false
+authors = ["Thamin <github@thamin.ovh>"]
+license-file = "LICENSE"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[workspace.dependencies]
+grelot-core = { path = "crates/grelot-core" }
+grelot-config = { path = "crates/grelot-config" }
+grelot-protocol = { path = "crates/grelot-protocol" }
+gio = "0.21"
+glib = "0.21"
+gtk4 = "0.10"
+cairo-rs = "0.21"
+pangocairo = "0.21"
+x11rb = { version = "0.13", features = ["randr", "shape"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+resvg = { version = "0.45", default-features = false }
+libc = "0.2"
+libpulse-binding = { version = "2.30", default-features = false, features = ["pa_v8"] }
+symphonia = { version = "0.5.5", default-features = false, features = ["pcm", "wav", "ogg", "vorbis"] }
+rusqlite = { version = "0.40", default-features = false }
+roxmltree = "0.21"
+url = "2.5"
+serde = { version = "1", features = ["derive"] }
+toml = "1"

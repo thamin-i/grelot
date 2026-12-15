@@ -1,0 +1,101 @@
+# Test inputs only. Preserve ordering to keep variant IDs and snapshots stable.
+cases = [
+    "N01a", "N01b", "N01c", "N02a", "N02b", "N03a", "N03b", "N03c", "N03d", "N04a",
+    "N04b", "N04c", "N04d", "N04e", "N04f", "N05a", "N05b", "N05c", "N05d", "N05e",
+    "N06a", "N06b", "N06c", "N06d", "N06e", "N06f", "N07a", "N07b", "N07c", "N07d",
+    "N07e", "N07f", "N08a", "N08b", "N08c", "N09a", "N10a", "N10b", "N10c", "N10d",
+    "N10e", "P01", "P02", "P02b", "P02c", "P02d", "P02e", "P02f", "P03", "P03b", "P04a",
+    "P04b", "P04c", "P04d", "P04e", "P04f", "P04g", "P05", "P06", "P07", "P07b", "P07c",
+    "P07d", "P08", "P08b", "P08c", "P09a", "P09b", "P09c", "P09d", "P09e", "P09f",
+    "P09g", "P09h", "P10", "P11a", "P11b", "P11c", "P11d", "P12",
+]
+capabilities = [
+    "actions", "action-icons", "body", "body-markup", "body-hyperlinks", "body-images",
+    "icon-multi", "icon-static", "persistence", "sound",
+]
+hints = [
+    "action-icons", "category", "desktop-entry", "image-data", "image_data",
+    "image-path", "image_path", "icon_data", "resident", "sound-file", "sound-name",
+    "suppress-sound", "transient", "x", "y", "urgency",
+]
+categories = [
+    "call", "call.ended", "call.incoming", "call.unanswered", "device", "device.added",
+    "device.error", "device.removed", "email", "email.arrived", "email.bounced", "im",
+    "im.error", "im.received", "network", "network.connected", "network.disconnected",
+    "network.error", "presence", "presence.offline", "presence.online", "transfer",
+    "transfer.complete", "transfer.error",
+]
+methods = [
+    "Focus", "Next", "Previous", "Dismiss", "DismissAll", "InvokeDefault",
+    "ShowActions", "ToggleExpand", "OpenPending", "PurgePending", "Lock", "LockWithId",
+    "CheckHold", "Unlock", "GetStatus", "Reload",
+]
+
+[settings]
+config = ["auto_reload", "reload_debounce_ms"]
+layout = [
+    "output", "position", "stack_order", "margin", "gap", "padding", "icon_size",
+    "width_mode", "width", "min_width", "max_width", "max_height", "max_body_lines",
+    "expanded_max_height", "max_visible_actions",
+]
+theme = [
+    "background", "text", "border", "accent", "font", "corner_radius", "border_width",
+    "accent_width", "show_urgency_label",
+]
+compatibility = ["stack_tags"]
+progress = [
+    "enabled", "height", "corner_radius", "foreground", "background", "show_percentage",
+    "animate", "animation_duration_ms",
+]
+animation = [
+    "enabled", "appear", "dismiss", "appear_duration_ms", "dismiss_duration_ms",
+    "reposition_duration_ms", "expand_duration_ms", "slide_distance", "easing",
+]
+behavior = [
+    "default_timeout_ms", "critical_respect_timeout", "fullscreen", "pause_on_hover",
+    "body_click_fallback", "max_visible", "icon_mode",
+]
+links = ["auto_detect", "confirmation", "on_open", "allowed_schemes"]
+sound = ["mode", "volume", "on_replace", "cooldown_ms", "low", "normal", "critical"]
+pending = ["persistent", "recovery", "max_age_hours", "max_saved_items"]
+keyboard = [
+    "default_target", "next", "previous", "next_control", "previous_control",
+    "activate", "expand", "dismiss", "exit",
+]
+limits = [
+    "max_notifications", "max_payload_memory_mib", "reserved_critical_notifications",
+    "reserved_critical_memory_mib",
+]
+
+# Numeric suffixes preserve the original verification IDs.
+[verification]
+T01 = []
+T02 = [33, 34, 35, 36, 37, 38]
+T03 = [27, 28, 29, 30, 31, 32, 33]
+T04a = [16, 17, 18, 19, 20, 21, 22]
+T04b = [28, 29, 30, 31, 32, 33, 34, 35]
+T04c = [15, 16, 17, 18, 19, 20, 21]
+T05 = [17, 18, 19, 20, 21]
+T06 = [19, 20, 21, 22, 23, 24]
+T07 = [18, 19, 20, 21, 22]
+T08a = [25, 26, 27, 28, 29]
+T08b = []
+T08c = []
+T09a = [18, 19, 20, 21, 22]
+T09b = [18, 19, 20, 21, 22]
+T09c = [22, 23, 24, 25, 26]
+T09d = [20, 21, 22, 23, 24]
+T09e = [29, 30, 31, 32, 33]
+T10 = [18, 19, 20, 21, 22]
+T11 = [18, 19, 20, 21, 22]
+T12 = [19, 20, 21, 22, 23]
+T13 = [21, 22, 23, 24, 25]
+T14 = [18, 19, 20, 21, 22]
+T15 = [18, 19, 20, 21, 22]
+T16 = [18, 19, 20, 21, 22]
+T17 = [18, 19, 20, 21, 22]
+T18 = [18, 19, 20, 21, 22]
+C01 = [19, 20, 21, 22, 23]
+C02 = [19, 20, 21, 22, 23]
+C03 = [19, 20, 21, 22, 23]
+follow-up = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16]

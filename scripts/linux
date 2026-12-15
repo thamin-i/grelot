@@ -1,0 +1,23 @@
+#!/bin/bash
+# Mount the repository read-only. Package downloads and build products stay
+# in the target-specific home volume. No host display, bus or audio socket.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+os=${1:?expected debian or ubuntu}
+shift
+case "$os" in ubuntu|debian) ;; *) exit 2;; esac
+args=(--rm --init --cap-drop=ALL --security-opt=no-new-privileges
+      -v "$PWD:/src:ro" -w /src -v "grelot-m01-$os:/home/probe"
+      -e CARGO_TARGET_DIR=/home/probe/target -e PYTHONDONTWRITEBYTECODE=1)
+case "${1:-}" in
+  fetch) shift; set -- cargo fetch --locked ;;
+  seed)
+    # Optional import of a pre-fetched Cargo registry, for disconnected builds.
+    args+=(--network none -v "${2:?registry directory}:/seed:ro")
+    set -- bash -ec 'mkdir -p "$CARGO_HOME/registry"; cp -R /seed/{index,cache} "$CARGO_HOME/registry/"'
+    ;;
+  *) args+=(--network none -e CARGO_NET_OFFLINE=true);;
+esac
+if [ "$#" = 0 ]; then set -- scripts/check; fi
+docker run "${args[@]}" "grelot-m01:$os" "$@"
+

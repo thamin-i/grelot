@@ -1,0 +1,82 @@
+# Case followed by independent scenario axes. Spaces cross axes, commas enumerate values.
+N01a explicit,activation
+N01b standard,control
+N01c no-display,no-bus,display-loss,bus-loss
+N02a multi,static standard,control
+N02b methods,signals,negative-signatures,invalid-arguments
+N03a identical,wrap,zero,live-collision
+N03b waiting,visible,retained single,burst100
+N03c unknown,expired,dismissed,closed
+N03d waiting,visible,retained replace,close connected,disconnected
+N04a -2,-1,0,250,2147483647 low,normal,critical ordinary,resident,transient,both respect,ignore
+N04b expired,dismissed,closed,unknown,repeat-from-callback
+N04c close,replace,action expiry-first,expiry-last
+N04d queued,preempt,restore,protected,critical-only
+N04e always,default-only,never default,5000 move,stationary,dismiss,close,replace
+N04f critical-default,critical-positive,critical-respect,waiting-sender
+N05a low,normal before,at,recall,replace
+N05b memory,persistent normal-limit,critical-reserve,full,recovery
+N05c low,normal before,at
+N05d default,zero,positive normal,critical-respect dismiss,close
+N05e repeated,timeout,owner-loss,explicit-close
+N06a token,no-token normal,resident
+N06b disconnected,reconnected,new-owner
+N06c expand,dismiss,none default,no-default
+N06d expanded,collapsed,overlap,replace,close
+N06e one-slot,three-actions,four-actions,wide,more,cancel
+N06f duplicate,odd,localized,owner,other-client
+N07a four-lines,five-lines,height,scroll,controls
+N07b conditional,always,never exact,descriptive,truncated,mismatched,blocked,linked-image
+N07c keyboard,pointer open,copy,cancel,replace,close,lock,policy-change
+N07d detect,disabled punctuation,parentheses,explicit,summary,body,non-web
+N07e explicit,detected smart,keep,dismiss sole,multiple,default,overflow,resident,failed,copy,cancel,stale
+N07f b,i,u,a,img,nested,entities,plain,broken,limits,resource-failure,unsafe-save
+N08a image-data,image_data,image-path,image_path,app_icon,icon_data,desktop,invalid,theme,uri,absolute,replaced
+N08b rgb,rgba packed,padded,last-row-short,bad-stride,overflow,zero,depth,channels,truncated
+N08c multi,static gif,timing-floor,timing-missing,composite,limit,over-limit,raw,client
+N09a metadata,missing,coordinates,x-only,y-only,edge,offscreen,custom,unknown
+N10a sender,off,urgency low,normal,critical file,theme,none,suppressed,fallback,disabled
+N10b 0,0.75,1 muted,unmuted change,active
+N10c changed,never,always same,different,escalate,critical-again,suppress,close
+N10d 1999,2000,after-start,skipped,clock
+N10e wav,ogg,theme corrupt,play,disconnect,reconnect,missing-device,stop
+P01 notify-send-send,print-id,replace,wait-action,explicit-close,graphical-transfer,two-clients
+P02 focused,primary,pointer,named present,missing,spanning,mirrors,loss
+P02b low,normal,critical color,grayscale,override,inherited
+P02c fixed,content,stack short,long,narrow,widest-change
+P02d oldest-first,newest-first,urgency-first top-left,top-right,bottom-left,bottom-right arrival,replace,preempt
+P02e none,fade,slide,fade-slide compositor,opaque zero,custom appear,dismiss,reposition,expand,interrupt,lock
+P02f 1280x720,1920x1080 bar-top,bar-bottom focus-mouse,focus-click low,normal,critical,rtl,emoji,combining,long,actions
+P03 count,bytes default,custom noncritical,critical,full,rejected-update,free
+P03b full-day,malformed,oversized,corrupt,nonregular,remote,flood-both,recover
+P04a memory,persistent restart,logout,reboot
+P04b summary,silent,replay-critical empty,twelve,locked,restart,slots
+P04c age-before,age-at,1000,1001,both,age-off,count-off,both-off
+P04d enabled,disabled,re-enabled expiry,retention,explicit-purge
+P04e fields,private,headers,transient,markup,logs,journal,corrupt
+P04f disabled-close,disabled-replace,unchanged,racing-save,late-save,purge-restart
+P04g waiting,visible,retained,transient,recovered scroll,actions,dismiss,read
+P05 manual,automatic,overlap,locked-start,logind-loss lock-first,unlock-first critical,normal,active,pending,waiting
+P06 show,critical-only,suppress A,B low,normal,critical lock-first,fullscreen-first x11,ipc
+P07 default,custom forward,backward focus,typing,controls,overflow,escape,handoff,refused
+P07b newest-focused,oldest-focused,newest-global,oldest-global,highest-urgency tie,empty,selection,id,bad-id,output,exclusions
+P07c middle,last,only,replace,owner-close,supersede,focus-loss
+P07d fullscreen,slots,tag,lock,reload
+P08 text,json,wire absent,owned,restart,status,revision,selectors,fields
+P08b cli,wire missing-uid,wrong-uid,authorized,locked,recovered,wrong-hold,overlap
+P08c missing,declined,cancelled,confirmed,empty,storage-failure,lost-reply
+P09a manual,automatic debounce,zero,rename,delete,missing-parent,watch-loss,parallel,invalid,recover
+P09b file,offline valid,invalid,missing,unreadable,unknown,wrong-type
+P09c visible,waiting theme,geometry,capacity,routing,duration
+P09d volume,mute,suppression,capacity,storage,retention
+P09e manual,automatic mixed,revert,restart,reject,prompt
+P09f builtins,full-sample,partial
+P09g tags,progress,recovery
+P09h global,urgency,sample,width-inversion,reserve-equality,unknown-table,mistyped-key,startup-missing
+P10 0,65,100,invalid,missing,type,reversal,override,completion
+P11a x-dunst-stack-tag,x-canonical-private-synchronous,synchronous,private-synchronous same,different,empty,wrong-type,disabled,distinct-app
+P11b valid,invalid,conflict,owner native,wire
+P11c triple,stale,failed,saved,reason4
+P11d resident,critical tag,explicit
+P12 absolute,unset,empty,relative identity,state,config,namespace,cli-only,paired
+

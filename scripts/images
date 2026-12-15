@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+if [ "$#" = 0 ]; then set -- debian ubuntu; fi
+for os; do
+ case "$os" in
+  debian) base=debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 ;;
+  ubuntu) base=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd ;;
+  *) exit 2 ;;
+ esac
+ docker build --progress=plain --build-arg "BASE=$base" -t grelot-m01:$os m01env
+done

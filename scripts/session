@@ -1,0 +1,25 @@
+#!/bin/bash
+# Called only by scripts/check inside a disposable container.
+set -euo pipefail
+umask 077
+fixture_home=$(mktemp -d)
+export HOME="$fixture_home"
+trap 'rm -rf -- "$fixture_home"' EXIT
+export XDG_RUNTIME_DIR="$HOME/run" XDG_STATE_HOME="$HOME/state" XDG_DATA_HOME="$HOME/data"
+export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_DATA_DIRS=/usr/share
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME" "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+export GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo XDG_SESSION_TYPE=x11
+export BROWSER=/bin/false NO_AT_BRIDGE=1 PYTHONDONTWRITEBYTECODE=1
+unset DBUS_SESSION_BUS_ADDRESS DISPLAY SWAYSOCK I3SOCK WAYLAND_DISPLAY PULSE_SERVER
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path="$HOME/no-system-bus"
+cat > "$XDG_DATA_HOME/applications/fixture.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Isolated handler
+Exec=/bin/false %u
+EOF
+printf '[Default Applications]\nx-scheme-handler/http=fixture.desktop;\nx-scheme-handler/https=fixture.desktop;\n' > "$XDG_CONFIG_HOME/mimeapps.list"
+export GRELOT_M01_ISOLATED=1
+timeout 120 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
+   python3 -m pytest -p no:cacheprovider -ra -v --junitxml="$CARGO_TARGET_DIR/probes.xml" tests "$@"
+

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Retain a unique directory for every attempt, including failures.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .local/runs
+out=$(mktemp -d .local/runs/m01.XXXXXXXX)
+echo "Results: $out"
+for os in debian ubuntu; do
+    scripts/linux "$os" 2>&1 | tee "$out/$os.log"
+    scripts/linux "$os" cat /home/probe/target/probes.xml > "$out/$os.xml"
+    scripts/linux "$os" python3 scripts/inventory.py > "$out/$os.csv"
+done
+cmp "$out/debian.csv" "$out/ubuntu.csv"
+grep -q '^release: 1.85.1$' "$out/debian.log" || {
+    echo 'Packaged compiler changed. Validate 1.85.1 separately before acceptance.' >&2
+    exit 1
+}
+scripts/linux debian python3 tests/registry.py > "$out/variants.csv"
+scripts/linux ubuntu python3 tests/registry.py > "$out/ubuntu-variants.csv"
+cmp "$out/variants.csv" "$out/ubuntu-variants.csv"
+echo 'Both platform runs passed. Review current advisories separately with scripts/audit.'
+
