@@ -8,6 +8,10 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 pub struct Endpoint(String);
 impl Endpoint {
+    pub fn configured() -> Result<Self> {
+        Self::new(option_env!("GRELOT_CONTROL_OWNER").unwrap_or("grelot_development"))
+    }
+
     pub fn new(owner: &str) -> Result<Self> {
         let name = format!("io.github.{owner}.Grelot.Control1");
         if owner.is_empty()
@@ -207,7 +211,7 @@ fn icon(map: &Changes) -> Result<Option<IconChange>> {
         .transpose()
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub revision: u64,
     pub locked: bool,

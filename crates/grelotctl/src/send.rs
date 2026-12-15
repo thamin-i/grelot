@@ -4,18 +4,65 @@ use std::ffi::OsString;
 
 pub fn run(args: &[OsString]) -> Result<Success, Failure> {
     let usage = Failure::Local(Category::Usage);
-    let (summary, body) = match args {
-        [summary] => (summary.to_str(), Some("")),
-        [summary, body] => (summary.to_str(), body.to_str()),
+    let mut tag = None;
+    let mut progress = None;
+    let mut replaces = None;
+    let mut text = Vec::new();
+    let mut args = args.iter();
+    let mut flags = true;
+    while let Some(arg) = args.next() {
+        let arg = arg.to_str().ok_or(Failure::Local(Category::Usage))?;
+        let missing = || Failure::Local(Category::Usage);
+        if flags && arg.starts_with("--") {
+            match arg {
+                "--" => flags = false,
+                "--tag" if tag.is_none() => {
+                    let value = args
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .filter(|v| !v.is_empty())
+                        .ok_or_else(missing)?;
+                    tag = Some(value.to_owned());
+                }
+                "--progress" if progress.is_none() => {
+                    progress = Some(
+                        args.next()
+                            .and_then(|v| v.to_str())
+                            .and_then(|v| v.parse::<i32>().ok())
+                            .filter(|v| (0..=100).contains(v))
+                            .ok_or_else(missing)?,
+                    );
+                }
+                "--replaces-id" if replaces.is_none() => {
+                    replaces = Some(
+                        args.next()
+                            .and_then(|v| v.to_str())
+                            .and_then(|v| v.parse::<std::num::NonZeroU32>().ok())
+                            .ok_or_else(missing)?
+                            .get(),
+                    );
+                }
+                _ => return Err(usage),
+            }
+        } else {
+            text.push(arg);
+        }
+    }
+    let (summary, body) = match text.as_slice() {
+        [summary] => (*summary, ""),
+        [summary, body] => (*summary, *body),
         _ => return Err(usage),
-    };
-    let (Some(summary), Some(body)) = (summary, body) else {
-        return Err(usage);
     };
     let (method, params) = wire::Request::Notify(Box::new(wire::Notification {
         app_name: "grelotctl".into(),
         summary: summary.into(),
         body: body.into(),
+        replaces_id: replaces.unwrap_or(0),
+        hints: wire::Hints {
+            value: progress,
+            dunst_tag: tag,
+            ..Default::default()
+        },
         expire_timeout: -1,
         ..wire::Notification::default()
     }))

@@ -1,3 +1,4 @@
+mod control;
 mod send;
 #[path = "../../../support/streams.rs"]
 mod streams;
@@ -24,7 +25,7 @@ fn main() -> ExitCode {
                     .map_err(Failure::Config)
             }
             [command, rest @ ..] if command == "send" => send::run(rest),
-            _ => Err(Failure::Local(Category::Usage)),
+            _ => control::run(&args, json, &err),
         }
     });
     ExitCode::from(output.write(&mut out, &mut err))

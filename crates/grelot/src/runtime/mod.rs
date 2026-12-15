@@ -3,6 +3,7 @@ mod channel;
 mod content;
 mod discover;
 mod geometry;
+mod interaction;
 mod layout;
 mod media;
 mod motion;
@@ -60,6 +61,7 @@ enum Input {
         fit: BTreeMap<Output, usize>,
         completes: bool,
         closed_menus: Vec<View>,
+        expandable: Vec<(View, bool)>,
     },
     Dismiss(View),
     Pause {
@@ -80,6 +82,20 @@ enum Input {
     Parsed(Revision, Arc<content::Content>),
     MediaDecoded(View, Option<content::Slot>, crate::media::pool::Completion),
     AudioStopped(u64),
+    FocusResult {
+        generation: u64,
+        active: bool,
+    },
+    Interaction(grelot_core::Event),
+    Selected {
+        view: View,
+        generation: u64,
+        event: Box<Input>,
+    },
+    PendingDrawn {
+        generation: Option<u64>,
+        opened: bool,
+    },
 }
 #[derive(Clone)]
 struct Stop {
@@ -151,8 +167,13 @@ pub fn run(settings: Settings, log: Sink) -> bool {
         stop.fail(Event::ChannelFailure);
         return false;
     };
+    let Ok((ui_port, ui_events)) = channel::pair::<interaction::Command>() else {
+        stop.fail(Event::ChannelFailure);
+        return false;
+    };
     let display = Rc::new(RefCell::new(display));
     let epoch = Arc::new(AtomicU64::new(0));
+    let selection_epoch = Arc::new(AtomicU64::new(0));
     let (x_events, event_source) = x11::Events::attach(
         &ui,
         display.clone(),
@@ -160,7 +181,23 @@ pub fn run(settings: Settings, log: Sink) -> bool {
         epoch.clone(),
         stop.clone(),
     );
+    let controller = interaction::Controller::new(
+        display.clone(),
+        incoming.clone(),
+        epoch.clone(),
+        selection_epoch.clone(),
+        settings.clone(),
+    );
+    let control_source = ui_events.attach(&ui, {
+        let controller = controller.clone();
+        let x_events = x_events.clone();
+        move |command| {
+            controller.command(command);
+            x_events.animate();
+        }
+    });
     let draw_source = draws.attach(&ui, {
+        let controller = controller.clone();
         let display = display.clone();
         let stop = stop.clone();
         let epoch = epoch.clone();
@@ -177,6 +214,7 @@ pub fn run(settings: Settings, log: Sink) -> bool {
                     if !draw.reply.send(result) {
                         stop.fail(Event::ChannelFailure);
                     }
+                    controller.refresh();
                     x_events.schedule();
                     x_events.animate();
                 }
@@ -210,9 +248,11 @@ pub fn run(settings: Settings, log: Sink) -> bool {
                     desktop,
                     service::Link {
                         frames: outgoing,
+                        ui: ui_port,
                         completions: incoming,
                         events,
                         epoch,
+                        selection_epoch,
                     },
                     worker_stop.clone(),
                 )
@@ -225,12 +265,13 @@ pub fn run(settings: Settings, log: Sink) -> bool {
         }
     });
     stop.ui.run();
-    for source in [&event_source, &draw_source]
+    for source in [&event_source, &draw_source, &control_source]
         .into_iter()
         .chain(signal_sources.iter())
     {
         source.destroy();
     }
+    controller.shutdown();
     x_events.cancel();
     // All window resources are owned by this connection.
     display.borrow_mut().clear();

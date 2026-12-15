@@ -279,7 +279,9 @@ impl Engine {
                     if item.owner.is_none() || item.notice.actions.is_empty() {
                         return Err(Error::ActionUnavailable);
                     }
-                    effects.push(Effect::ActionPicker(item.view.unwrap()));
+                    let view = item.view.unwrap();
+                    self.select(Some(id), effects);
+                    effects.push(Effect::ActionPicker(view));
                     // The view reports its menu pause when it opens.
                     Ok(Reply::Done)
                 });
@@ -337,6 +339,9 @@ impl Engine {
             }
             Event::OpenPending { request } => {
                 let result = self.check_scope(None).map(|()| {
+                    if self.selected.is_some() {
+                        self.select(None, effects);
+                    }
                     self.set_pending(true, effects);
                     Reply::Done
                 });
@@ -354,6 +359,15 @@ impl Engine {
                         .is_some_and(|i| i.revision == revision && !i.notice.transient)
                 {
                     self.dismiss(revision.id, &BTreeSet::new(), effects);
+                }
+            }
+            Event::DismissAllPending { generation } => {
+                if self.pending_input(generation) {
+                    let victims: BTreeSet<_> =
+                        self.pending().map(|item| item.revision.id).collect();
+                    for &id in &victims {
+                        self.dismiss(id, &victims, effects);
+                    }
                 }
             }
             Event::InstallRecovered(rows) => {

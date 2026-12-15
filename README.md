@@ -1,10 +1,9 @@
 # ![Grelot](assets/banner.svg)
 
-A notification daemon for i3 on X11, written in Rust. This early development
-build displays passive toasts on X11. It uses RandR to place a stack on each
-monitor and respects local dock reservations. Toasts support body markup,
-web links, sender actions, expansion and progress. Right-click a toast to
-dismiss it.
+A notification daemon for i3 on X11, written in Rust. Grelot places passive
+toasts on each output and respects dock reservations. Toasts support images,
+sound, markup, web links, sender actions, expansion and progress. Right-click
+a toast to dismiss it.
 
 ## Run the development build
 
@@ -22,13 +21,27 @@ notification ID in a JSON object.
 Grelot requires both session-bus names to be available. The development
 Control1 name is `io.github.grelot_development.Grelot.Control1`. Set
 `GRELOT_CONTROL_OWNER` at build time to change its owner component.
-The current build advertises body text, markup, hyperlinks and sender actions.
 
 For optional activation, use the standard D-Bus service template under
 `support/dbus/`. Substitute a correctly quoted absolute path to the
 daemon for `@GRELOT_EXEC@` and install the rendered
 `org.freedesktop.Notifications.service` in the session bus's service directory.
 The bus must have the X11 session's display and authorization environment.
+
+## Interact with notifications
+
+- Run `grelotctl focus` to open the keyboard panel. Use j/k or Down/Up to
+  move between toasts, Tab or Shift+Tab to move between controls, Enter to
+  activate, Space to expand, Delete to dismiss and Escape to leave.
+- Run `grelotctl pending` to see and act on outstanding notifications,
+  including queued and retained items. The list-wide dismissal acts on
+  live Pending items. `grelotctl dismiss --all` acts on the visible toasts.
+- Run `grelotctl status --json` for a content-free snapshot and its revision.
+- Set an application tag and progress on send with `--tag` and `--progress`
+  (0–100). Pass `--replaces-id` to update a known live ID.
+
+The example bindings in `support/i3/grelot.conf` are opt-in. Pending in this
+development build is in memory.
 
 ## Check your configuration
 

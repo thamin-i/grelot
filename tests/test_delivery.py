@@ -72,8 +72,16 @@ def new_id(reply):
 
 
 def windows(env=None):
-    tree=sp.check_output(["xwininfo","-root","-tree"],env=env,text=True,timeout=3)
-    return [int(line,16) for line in re.findall(r'(0x[0-9a-f]+) "Grelot":',tree)]
+    command=["xwininfo","-root","-tree"]
+    # xwininfo walks the tree using several round trips. An expired toast
+    # can disappear after enumeration, so repeat just that raced observation.
+    for _ in range(4):
+        observed=sp.run(command,env=env,capture_output=True,text=True,timeout=3)
+        if observed.returncode==0:
+            return [int(line,16) for line in re.findall(r'(0x[0-9a-f]+) "Grelot":',observed.stdout)]
+        if "Bad Window" not in observed.stderr and "Bad Drawable" not in observed.stderr:
+            break
+    observed.check_returncode()
 
 
 def liveness(window):
@@ -131,7 +139,7 @@ async def daemon(env, client):
 
 
 @contextmanager
-def private_bus(tmp, env, activation=False):
+def private_bus(tmp, env, activation=False, policy=""):
     svc=tmp/"services"
     svc.mkdir()
     if activation:
@@ -141,7 +149,7 @@ def private_bus(tmp, env, activation=False):
     cfg.write_text(f"""<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>
     <auth>EXTERNAL</auth><servicedir>{escape(str(svc))}</servicedir>
     <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/>
-    <allow own="*"/></policy></busconfig>""")
+    <allow own="*"/>{policy}</policy></busconfig>""")
     p=sp.Popen(["dbus-daemon","--nofork","--print-address=1",f"--config-file={cfg}"],
                 stdout=sp.PIPE,stderr=sp.PIPE,env=env,text=True)
     try:
@@ -234,11 +242,12 @@ class X11:
         self.x.XUngrabServer(self.display)
         self.x.XSync(self.display,0)
 
-    def keyboard(self):
+    def keyboard(self, mapped=True):
         root=self.x.XDefaultRootWindow(self.display)
         window=self.x.XCreateSimpleWindow(self.display,root,100,100,320,160,0,0,0x444444)
         self.x.XSelectInput(self.display,window,1)
-        self.x.XMapWindow(self.display,window)
+        if mapped:
+            self.x.XMapWindow(self.display,window)
         self.x.XSync(self.display,0)
         return window
 
@@ -261,7 +270,7 @@ def test_m04_text_focus_and_window_reuse(tmp_path):
         env=environment(tmp_path,"behavior.default_timeout_ms=15000\n")
         async with clients() as (client,), daemon(env,client) as (_, unique):
             caps=await exchange(client,"GetCapabilities")
-            assert caps.sender==unique and caps.signature=="as" and set(caps.body[0])=={"actions","action-icons","body","body-markup","body-hyperlinks","body-images","icon-multi","sound"}
+            assert caps.sender==unique and caps.signature=="as" and set(caps.body[0])=={"actions","action-icons","body","body-markup","body-hyperlinks","body-images","icon-multi","sound","persistence"}
             info=await exchange(client,"GetServerInformation")
             assert info.signature=="ssss" and info.body==["Grelot","Thamin","0.1.0","1.3"]
             for name in [STANDARD,CONTROL]:
@@ -269,7 +278,7 @@ def test_m04_text_focus_and_window_reuse(tmp_path):
                 xml=await exchange(client,"Introspect",destination=name,path=path,
                                    interface="org.freedesktop.DBus.Introspectable")
                 assert f'<interface name="{name}">' in xml.body[0]
-            disabled=await exchange(client,"GetStatus",destination=CONTROL,path=CONTROL_PATH,interface=CONTROL)
+            disabled=await exchange(client,"Reload",destination=CONTROL,path=CONTROL_PATH,interface=CONTROL)
             assert disabled.error_name==ERR+"NotSupported"
             malformed=await exchange(client,"Notify","s",["PRIVATE wrong signature"])
             assert malformed.error_name==ERR+"InvalidArgs"

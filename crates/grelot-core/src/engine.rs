@@ -160,6 +160,13 @@ impl Engine {
     pub fn selected_action(&self) -> Option<&str> {
         self.selected_action.as_deref()
     }
+    pub fn selection(&self) -> Option<(View, u64)> {
+        let view = self.item(self.selected?)?.view()?;
+        Some((view, self.selection_generation))
+    }
+    pub fn pending_generation(&self) -> Option<u64> {
+        self.pending_open.then_some(self.pending_generation)
+    }
     pub fn pending_open(&self) -> bool {
         self.pending_open
     }

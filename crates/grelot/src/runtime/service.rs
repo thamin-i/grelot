@@ -1,3 +1,6 @@
+#[path = "control.rs"]
+mod control;
+use super::interaction::{Command, PendingRow};
 use super::{
     Decoration, Draw, Input, Stop, Toast,
     channel::{Inbox, Port},
@@ -28,11 +31,6 @@ use std::{
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
-const OWNER: &str = match option_env!("GRELOT_CONTROL_OWNER") {
-    Some(owner) => owner,
-    None => "grelot_development",
-};
-
 type Shared = Rc<RefCell<Service>>;
 struct Closing {
     destination: String,
@@ -50,9 +48,21 @@ struct Service {
     next_owner: core::Sender,
     ready: bool,
     frames: Port<Draw>,
+    ui: Port<Command>,
+    authorizing: usize,
+    status: grelot_protocol::control::Status,
+    focus_call: Option<(u64, DBusMethodInvocation)>,
+    pending_call: Option<DBusMethodInvocation>,
+    pending_dirty: bool,
+    pending_flight: Option<BTreeSet<core::Id>>,
+    pending_mapped: BTreeSet<core::Id>,
+    pending_visible: Option<u64>,
+    present_pending: bool,
+    capacity_at: Option<u64>,
     completions: Port<Input>,
     dirty: bool,
     epoch: Arc<AtomicU64>,
+    selection_epoch: Arc<AtomicU64>,
     flight: Option<BTreeSet<core::Id>>,
     mapped: BTreeSet<core::Id>,
     closed: VecDeque<Closing>,
@@ -134,9 +144,11 @@ fn claim(connection: &DBusConnection, name: &str, stop: &Stop) -> Result<(), Eve
 
 pub(super) struct Link {
     pub frames: Port<Draw>,
+    pub ui: Port<Command>,
     pub completions: Port<Input>,
     pub events: Inbox<Input>,
     pub epoch: Arc<AtomicU64>,
+    pub selection_epoch: Arc<AtomicU64>,
 }
 
 pub(super) fn run(
@@ -203,11 +215,13 @@ fn serve(
 ) -> Result<(), Event> {
     let Link {
         frames,
+        ui,
         completions,
         events,
         epoch,
+        selection_epoch,
     } = link;
-    let endpoint = Endpoint::new(OWNER).map_err(|_| Event::NamesUnavailable)?;
+    let endpoint = Endpoint::configured().map_err(|_| Event::NamesUnavailable)?;
     let control_name = endpoint.name().to_owned();
     let control_path = endpoint.path();
     let standard_info = gio::DBusNodeInfo::for_xml(&wire::introspection())
@@ -236,9 +250,21 @@ fn serve(
         next_owner: 1,
         ready: false,
         frames,
+        ui,
+        authorizing: 0,
+        status: Default::default(),
+        focus_call: None,
+        pending_call: None,
+        pending_dirty: false,
+        pending_flight: None,
+        pending_mapped: BTreeSet::new(),
+        pending_visible: None,
+        present_pending: false,
+        capacity_at: None,
         completions,
         dirty: false,
         epoch,
+        selection_epoch,
         flight: None,
         mapped: BTreeSet::new(),
         closed: VecDeque::new(),
@@ -263,13 +289,13 @@ fn serve(
         })
         .build()
         .map_err(|_| Event::BusUnavailable)?;
+    let weak = Rc::downgrade(&state);
     let control_object = connection
         .register_object(&control_path, &control_info)
-        .method_call(move |_, _, _, _, _, _, invocation| {
-            invocation.return_dbus_error(
-                NOT_SUPPORTED,
-                "Control operations are unavailable in this development build.",
-            );
+        .method_call(move |_, sender, _, _, method, body, invocation| {
+            if let Some(state) = weak.upgrade() {
+                control::authorize(&state, sender, method, body, invocation);
+            }
         })
         .build()
         .map_err(|_| Event::BusUnavailable)?;
@@ -377,6 +403,7 @@ impl Service {
                     "body-hyperlinks",
                     "body-images",
                     "sound",
+                    "persistence",
                     icon,
                 ];
                 invocation.return_value(Some(
@@ -411,7 +438,7 @@ impl Service {
                     && !service.closed.is_empty()
                     && service.engine.items().count() + service.closed.len() >= service.live_limit
                 {
-                    service.stop.log.report(Event::CapacityWarning);
+                    service.capacity();
                     service.error(invocation, WireError::LimitsExceeded);
                     return;
                 }
@@ -493,6 +520,7 @@ impl Service {
         let owner = service.owners.remove(name);
         service.closed.retain(|pending| pending.destination != name);
         if owner.is_some() {
+            service.pending_dirty = true;
             service.invalidate_frame();
         }
         drop(service);
@@ -517,6 +545,7 @@ impl Service {
                 fit,
                 completes,
                 closed_menus,
+                expandable,
             } => {
                 let outputs = {
                     let mut s = state.borrow_mut();
@@ -550,6 +579,13 @@ impl Service {
                             active: false,
                         },
                     );
+                    Self::consume(state, effects, None);
+                }
+                for (view, expandable) in expandable {
+                    let effects = state
+                        .borrow_mut()
+                        .engine
+                        .step(clock(), core::Event::Expandable { view, expandable });
                     Self::consume(state, effects, None);
                 }
                 for view in views {
@@ -598,6 +634,67 @@ impl Service {
             }
             Input::AudioStopped(generation) => {
                 Self::transition(state, core::Event::AudioSuppressed(generation), None)
+            }
+            Input::Interaction(event) => {
+                if matches!(event, core::Event::OpenPending { .. }) {
+                    let mut s = state.borrow_mut();
+                    s.present_pending = true;
+                    s.pending_dirty = true;
+                }
+                Self::transition(state, event, None);
+            }
+            Input::Selected {
+                view,
+                generation,
+                event,
+            } => {
+                let current = state.borrow().engine.selection() == Some((view, generation));
+                if current {
+                    Self::input(state, *event);
+                }
+            }
+
+            Input::FocusResult { generation, active } => {
+                let mut s = state.borrow_mut();
+                let selected =
+                    s.engine.selection().map(|(_, generation)| generation) == Some(generation);
+                if s.focus_call
+                    .as_ref()
+                    .is_some_and(|(current, _)| *current == generation)
+                {
+                    let (_, call) = s.focus_call.take().unwrap();
+                    if active && selected {
+                        call.return_value(None);
+                    } else {
+                        s.error(call, WireError::ActionUnavailable);
+                    }
+                }
+                drop(s);
+                if !active && selected {
+                    Self::transition(state, core::Event::ExitInteraction, None);
+                }
+            }
+            Input::PendingDrawn { generation, opened } => {
+                let mut s = state.borrow_mut();
+                let sent = s.pending_flight.take().unwrap_or_default();
+                s.pending_visible = generation.filter(|_| opened);
+                s.pending_mapped = if opened { sent } else { BTreeSet::new() };
+                let should_open = s.engine.pending_generation();
+                if let Some(call) = s.pending_call.take() {
+                    if opened && generation.is_some() && generation == should_open {
+                        call.return_value(None);
+                    } else if generation == should_open {
+                        s.error(call, WireError::ActionUnavailable);
+                    } else {
+                        s.pending_call = Some(call);
+                    }
+                }
+                drop(s);
+                if generation.is_some() && generation == should_open && !opened {
+                    Self::transition(state, core::Event::ClosePending, None);
+                } else {
+                    Self::drive(state);
+                }
             }
             Input::Dismiss(view) => Self::transition(state, core::Event::DismissView(view), None),
             Input::Pause {
@@ -734,6 +831,31 @@ impl Service {
                         usable,
                     )
             };
+        if succeeded {
+            let effects = {
+                let mut s = state.borrow_mut();
+                if s.engine.selected() == Some(view.revision.id) {
+                    s.engine.step(clock(), core::Event::ExitInteraction)
+                } else {
+                    Vec::new()
+                }
+            };
+            for effect in effects {
+                if let core::Effect::Selection {
+                    view, generation, ..
+                } = effect
+                {
+                    state.borrow().post(Command::Selection {
+                        view,
+                        generation,
+                        restore: false,
+                        action: None,
+                    });
+                } else {
+                    Self::consume(state, vec![effect], None);
+                }
+            }
+        }
         let event = if close {
             core::Event::DismissView(view)
         } else {
@@ -776,6 +898,14 @@ impl Service {
         effects: Vec<core::Effect>,
         mut invocation: Option<DBusMethodInvocation>,
     ) {
+        let restore = !effects.iter().any(|e| {
+            matches!(
+                e,
+                core::Effect::ActionInvoked { .. }
+                    | core::Effect::Pending { open: true, .. }
+                    | core::Effect::HideAll(_)
+            )
+        });
         for effect in effects {
             match effect {
                 core::Effect::Reply(_, reply) => {
@@ -786,6 +916,9 @@ impl Service {
                         Ok(core::Reply::Accepted(revision)) => invocation
                             .return_value(Some(&wire::Reply::Id(revision.id.get()).encode())),
                         Ok(core::Reply::Done) => invocation.return_value(None),
+                        Ok(core::Reply::Dismissed(count)) => {
+                            invocation.return_value(Some(&(count as u32,).to_variant()))
+                        }
                         Err(error) => state.borrow().error(invocation, wire_error(error)),
                         Ok(_) => invocation.return_dbus_error(
                             NOT_SUPPORTED,
@@ -842,6 +975,9 @@ impl Service {
                     } = &mut *s;
                     media.first_display(engine, revision, clock(), completions);
                 }
+                core::Effect::HideAll(generation) => {
+                    state.borrow().post(Command::Suppress(generation))
+                }
                 core::Effect::StopAudio(generation) => {
                     let mut s = state.borrow_mut();
                     let Service {
@@ -850,13 +986,102 @@ impl Service {
                     media.stop_all(completions, generation);
                 }
                 core::Effect::Deadline(next) => Self::deadline(state, next),
-                core::Effect::CapacityWarning => {
-                    state.borrow().stop.log.report(Event::CapacityWarning)
+                core::Effect::Selection {
+                    view,
+                    generation,
+                    action,
+                } => {
+                    let mut s = state.borrow_mut();
+                    if s.focus_call
+                        .as_ref()
+                        .is_some_and(|(current, _)| *current != generation)
+                    {
+                        let (_, call) = s.focus_call.take().unwrap();
+                        s.error(call, WireError::ActionUnavailable);
+                    }
+                    s.post(Command::Selection {
+                        view,
+                        generation,
+                        restore,
+                        action,
+                    });
                 }
+                core::Effect::ActionPicker(view) => state.borrow().post(Command::Picker(view)),
+                core::Effect::Expand { view, expanded } => {
+                    state.borrow().post(Command::Expand(view, expanded))
+                }
+                core::Effect::Pending { .. } | core::Effect::PendingChanged => {
+                    state.borrow_mut().pending_dirty = true;
+                }
+                core::Effect::CapacityWarning => state.borrow_mut().capacity(),
                 // Media and persistence effects have their own integration phases.
                 _ => {}
             }
         }
+    }
+
+    fn post(&self, command: Command) {
+        if let Command::Selection { generation, .. } = &command {
+            self.selection_epoch.store(*generation, Ordering::Release);
+        }
+        if !self
+            .ui
+            .reserve(true)
+            .is_some_and(|permit| permit.send(command))
+        {
+            self.stop.fail(Event::ChannelFailure);
+        }
+    }
+
+    fn capacity(&mut self) {
+        self.stop.log.report(Event::CapacityWarning);
+        let at = clock();
+        if self
+            .capacity_at
+            .is_none_or(|last| at.saturating_sub(last) >= 1000)
+            && !self.engine.locked()
+        {
+            self.capacity_at = Some(at);
+            self.post(Command::Capacity);
+        }
+    }
+
+    fn pending_snapshot(&mut self) {
+        if !self.pending_dirty || self.pending_flight.is_some() {
+            return;
+        }
+        self.pending_dirty = false;
+        let generation = self.engine.pending_generation();
+        if generation.is_none() && self.pending_visible.is_none() {
+            return;
+        }
+        let rows: Vec<PendingRow> = if generation.is_some() {
+            let mut rows: Vec<_> = self.engine.pending().collect();
+            rows.sort_by_key(|item| std::cmp::Reverse(item.arrival()));
+            rows.into_iter()
+                .map(|item| PendingRow {
+                    revision: item.revision(),
+                    app: item.notice().app_name.clone(),
+                    summary: item.notice().summary.clone(),
+                    body: item.notice().body.clone(),
+                    category: item.notice().category.clone(),
+                    connected: item.owner().is_some(),
+                    actions: item.notice().actions.clone(),
+                })
+                .collect()
+        } else {
+            if let Some(call) = self.pending_call.take() {
+                self.error(call, WireError::ActionUnavailable);
+            }
+            Vec::new()
+        };
+        self.pending_flight = Some(rows.iter().map(|row| row.revision.id).collect());
+        let present = std::mem::take(&mut self.present_pending);
+        self.post(Command::Pending {
+            generation,
+            rows,
+            present,
+        });
     }
 
     fn drive(state: &Shared) {
@@ -864,8 +1089,14 @@ impl Service {
         if s.stop.requested() {
             return;
         }
+        control::publish(&mut s);
+        s.pending_snapshot();
         while let Some(closed) = s.closed.front() {
-            if s.mapped.contains(&closed.id)
+            if s.pending_mapped.contains(&closed.id)
+                || s.pending_flight
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&closed.id))
+                || s.mapped.contains(&closed.id)
                 || s.flight
                     .as_ref()
                     .is_some_and(|ids| ids.contains(&closed.id))
@@ -1121,6 +1352,13 @@ fn lifecycle_settings(s: &config::Settings) -> core::Settings {
             config::Order::Newest => core::Stack::NewestFirst,
             config::Order::Urgency => core::Stack::UrgencyFirst,
         },
+        targeting: match s.keyboard.default_target {
+            config::Target::NewestFocused => core::TargetPolicy::NewestFocused,
+            config::Target::OldestFocused => core::TargetPolicy::OldestFocused,
+            config::Target::NewestGlobal => core::TargetPolicy::NewestGlobal,
+            config::Target::OldestGlobal => core::TargetPolicy::OldestGlobal,
+            config::Target::HighestUrgency => core::TargetPolicy::HighestUrgency,
+        },
         limits: core::Limits {
             count: s.limits.max_notifications.min(u64::from(u32::MAX)) as u32,
             critical_count: s
@@ -1143,6 +1381,10 @@ fn wire_error(error: core::Error) -> WireError {
         core::Error::StaleReplacement => WireError::StaleReplacement,
         core::Error::AccessDenied => WireError::AccessDenied,
         core::Error::LimitsExceeded => WireError::LimitsExceeded,
+        core::Error::Locked => WireError::Locked,
+        core::Error::NoTarget => WireError::NoTarget,
+        core::Error::UnknownOutput => WireError::UnknownOutput,
+        core::Error::ActionUnavailable | core::Error::Cancelled => WireError::ActionUnavailable,
         _ => WireError::InvalidArgs,
     }
 }
@@ -1162,6 +1404,10 @@ mod tests {
     pub(super) fn schedule_loss(ctx: &MainContext, state: &Shared) {
         let target = INJECT.swap(0, Ordering::AcqRel);
         if target == 0 {
+            return;
+        }
+        if target == 3 {
+            simulate_lock(ctx, state);
             return;
         }
         let (bus, stop, name) = {
@@ -1347,6 +1593,123 @@ mod tests {
         });
     }
 
+    fn simulate_lock(ctx: &MainContext, state: &Shared) {
+        let weak = Rc::downgrade(state);
+        let (bus, stop) = {
+            let service = state.borrow();
+            (service.connection.clone(), service.stop.clone())
+        };
+        ctx.spawn_local(async move {
+            let Some(service)=weak.upgrade() else {
+                stop.fail(Event::ChannelFailure);
+                return;
+            };
+            if exercise_lock(&service, &bus).await.is_some(){
+                VERIFIED.store(3, Ordering::Release);
+                println!("M07 simulated lock cancelled focus entry and closed Pending; only toast returned");
+                stop.request();
+            }else{
+                stop.fail(Event::ChannelFailure);
+            }
+        });
+    }
+
+    async fn exercise_lock(service: &Shared, bus: &DBusConnection) -> Option<()> {
+        let (method, params) = wire::Request::Notify(Box::new(wire::Notification {
+            summary: "Suppression fixture".into(),
+            expire_timeout: 0,
+            ..Default::default()
+        }))
+        .encode();
+        let (number,) = bus
+            .call_future(
+                Some(wire::NAME),
+                wire::PATH,
+                wire::NAME,
+                method,
+                Some(&params),
+                None,
+                DBusCallFlags::NO_AUTO_START,
+                1000,
+            )
+            .await
+            .ok()?
+            .get::<(u32,)>()?;
+        let id = core::Id::new(number)?;
+
+        Service::transition(service, core::Event::OpenPending { request: 0 }, None);
+        for _ in 0..100 {
+            if service.borrow().pending_visible.is_some()
+                && service.borrow().engine.item(id)?.confirmed()
+            {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(15)).await;
+        }
+        service.borrow().pending_visible?;
+        Service::transition(
+            service,
+            core::Event::Focus {
+                request: 0,
+                target: core::Target {
+                    id: Some(id),
+                    output: None,
+                },
+            },
+            None,
+        );
+        service.borrow().engine.selection()?;
+        Service::transition(service, core::Event::AutomaticLock(true), None);
+        for _ in 0..100 {
+            if service.borrow().pending_visible.is_none() && service.borrow().mapped.is_empty() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(15)).await;
+        }
+        {
+            let s = service.borrow();
+            if !s.engine.locked()
+                || s.engine.selection().is_some()
+                || s.engine.pending_open()
+                || s.pending_visible.is_some()
+                || !s.mapped.is_empty()
+            {
+                return None;
+            }
+        }
+        Service::transition(service, core::Event::AutomaticLock(false), None);
+        for _ in 0..100 {
+            if service.borrow().engine.item(id)?.confirmed() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(15)).await;
+        }
+        let s = service.borrow();
+        if s.engine.locked()
+            || s.engine.selection().is_some()
+            || s.engine.pending_open()
+            || s.pending_visible.is_some()
+            || !s.engine.item(id)?.confirmed()
+        {
+            return None;
+        }
+        Some(())
+    }
+
+    #[test]
+    #[ignore = "runs inside the isolated session bus and X11 fixture"]
+    fn simulated_lock_closes_pending_and_cancels_keyboard_entry() {
+        INJECT.store(3, Ordering::Release);
+        VERIFIED.store(0, Ordering::Release);
+        let writer = crate::diagnostics::Writer::start(io::sink(), false);
+        assert!(crate::runtime::run(
+            config::builtins().settings,
+            writer.sink.clone()
+        ));
+        assert!(writer.shutdown());
+        assert_eq!(VERIFIED.load(Ordering::Acquire), 3);
+    }
+
     #[test]
     #[ignore = "runs inside the isolated session bus and X11 fixture"]
     fn owned_name_loss_closes_windows_and_disarms_idle_deadline() {
@@ -1361,7 +1724,7 @@ mod tests {
             assert_eq!(VERIFIED.load(Ordering::Acquire), target);
             let connection =
                 gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
-            let endpoint = Endpoint::new(OWNER).unwrap();
+            let endpoint = Endpoint::configured().unwrap();
             for name in [wire::NAME, endpoint.name()] {
                 let owner = call_bus(&connection, "NameHasOwner", &(name,).to_variant()).unwrap();
                 assert_eq!(owner.get::<(bool,)>(), Some((false,)));

@@ -325,6 +325,9 @@ pub enum Event {
         revision: Revision,
         generation: u64,
     },
+    DismissAllPending {
+        generation: u64,
+    },
     InstallRecovered(Vec<Recovered>),
     DismissRecovered {
         row: Row,

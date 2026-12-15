@@ -28,6 +28,8 @@ pub struct Interaction {
     pub expanded: bool,
     pub scroll: i32,
     pub menu: bool,
+    pub all_actions: bool,
+    pub keyboard: Option<Target>,
     pub menu_offset: usize,
     pub prompt: Option<usize>,
     pub prompt_scroll: i32,
@@ -62,6 +64,7 @@ pub struct Prepared {
     progress: Option<(Rect, Rect)>,
     overlay: Option<(Rect, pango::Layout, i32)>,
     controls: Vec<Control>,
+    keyboard: Option<Target>,
 }
 
 impl Prepared {
@@ -594,7 +597,7 @@ pub fn prepare(
             .actions
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.key != "default")
+            .filter(|(_, a)| state.all_actions || a.key != "default")
             .skip(state.menu_offset)
         {
             if list_y + control_h > body.bottom() {
@@ -685,6 +688,7 @@ pub fn prepare(
         progress,
         overlay,
         controls,
+        keyboard: state.keyboard.clone(),
     }
 }
 
@@ -769,6 +773,36 @@ impl Prepared {
                 && p.y >= self.body_area.y
                 && p.bottom() <= self.body_area.bottom()
         })
+    }
+
+    pub fn control_targets(&self) -> impl Iterator<Item = Target> + '_ {
+        self.controls.iter().map(|control| control.target.clone())
+    }
+    pub fn control_label(&self, target: &Target) -> Option<&str> {
+        self.controls
+            .iter()
+            .find(|c| &c.target == target)
+            .map(|c| c.label.as_str())
+    }
+    pub fn scroll_to_link(&self, index: usize) -> Option<i32> {
+        let (_, range) = self.flows.iter().find(|(i, _)| *i == index)?;
+        let area = pixel_rect(
+            self.body.index_to_pos(range.start as i32),
+            self.body_area.x,
+            self.body_y,
+        );
+        let top = self.body_area.y + self.scroll;
+        let bottom = self.body_area.bottom() + self.scroll;
+        Some(
+            if area.y < top {
+                area.y - self.body_area.y
+            } else if area.bottom() > bottom {
+                area.bottom() - self.body_area.bottom()
+            } else {
+                self.scroll
+            }
+            .clamp(0, self.scroll_limit),
+        )
     }
 
     pub fn render(
@@ -902,12 +936,66 @@ impl Prepared {
                 block(&c, overlay, region.x, region.y - scroll);
                 c.restore()?;
             }
+            if let Some(target) = &self.keyboard {
+                source(&c, &style.text);
+                c.set_line_width(2.0);
+                radius_path(
+                    &c,
+                    Rect {
+                        x: 2,
+                        y: 2,
+                        w: self.w - 4,
+                        h: self.h - 4,
+                    },
+                    self.radius,
+                );
+                c.stroke()?;
+                if let Target::Link(index) = target {
+                    if let Some((_, range)) = self.flows.iter().find(|(i, _)| i == index) {
+                        let positions = [range.start, range.end.saturating_sub(1)];
+                        c.save()?;
+                        against(&c, self.body_area);
+                        let start = pixel_rect(
+                            self.body.index_to_pos(positions[0] as i32),
+                            self.body_area.x,
+                            self.body_y - self.scroll,
+                        );
+                        let end = pixel_rect(
+                            self.body.index_to_pos(positions[1] as i32),
+                            self.body_area.x,
+                            self.body_y - self.scroll,
+                        );
+                        let w = if start.y == end.y {
+                            (end.right() - start.x).max(4)
+                        } else {
+                            self.body_area.right() - start.x
+                        };
+                        rect(&c, Rect { w, ..start });
+                        c.stroke()?;
+                        c.restore()?;
+                    }
+                }
+            }
             for ctl in &self.controls {
                 let r = ctl.rect;
                 source(&c, &style.border);
                 radius_path(&c, Rect { h: r.h - 2, ..r }, 4);
                 c.fill()?;
                 source(&c, &style.text);
+                if self.keyboard.as_ref() == Some(&ctl.target) {
+                    c.set_line_width(2.0);
+                    radius_path(
+                        &c,
+                        Rect {
+                            x: r.x + 1,
+                            y: r.y + 1,
+                            w: r.w - 2,
+                            h: r.h - 4,
+                        },
+                        4,
+                    );
+                    c.stroke()?;
+                }
                 let mut label_x = r.x + 5;
                 if let Target::Action(index) = ctl.target {
                     if toast.media.action_icons {
@@ -989,6 +1077,40 @@ fn draw_frame(c: &cairo::Context, r: Rect, frame: &Frame) -> Result<()> {
     c.paint()?;
     c.restore()?;
     Ok(())
+}
+
+pub fn capacity(settings: &Settings, width: u16, height: u16) -> Result<Vec<u8>> {
+    let mut surface =
+        cairo::ImageSurface::create(cairo::Format::Rgb24, width.into(), height.into())?;
+    {
+        let c = cairo::Context::new(&surface)?;
+        let style = &settings.theme.normal;
+        source(&c, &style.background);
+        c.paint()?;
+        source(&c, &style.text);
+        let heading = label(
+            &c,
+            "Notification capacity reached",
+            style,
+            i32::from(width) - 20,
+            true,
+            Some(1),
+        );
+        block(&c, &heading, 10, 9);
+        let area = Rect {
+            x: 10,
+            y: 36,
+            w: (i32::from(width) - 20).max(1),
+            h: 28,
+        };
+        source(&c, &style.border);
+        radius_path(&c, area, 4);
+        c.fill()?;
+        source(&c, &style.text);
+        let button = label(&c, "Open Pending", style, area.w - 16, false, Some(1));
+        block(&c, &button, area.x + 8, area.y + 4);
+    }
+    Ok(surface.data()?.to_vec())
 }
 
 #[cfg(test)]

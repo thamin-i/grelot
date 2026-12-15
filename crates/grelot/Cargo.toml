@@ -27,8 +27,9 @@ resvg.workspace = true
 libpulse-binding.workspace = true
 symphonia.workspace = true
 
-[dev-dependencies]
 gtk4.workspace = true
+
+[dev-dependencies]
 rusqlite.workspace = true
 
 [[example]]

@@ -1,3 +1,5 @@
+#[path = "x11_interaction.rs"]
+mod interaction;
 use super::{
     Input, Stop, Toast,
     channel::{Permit, Port},
@@ -73,6 +75,21 @@ struct Press {
     target: Target,
     button: u8,
     completion: Permit<Input>,
+    generation: Option<u64>,
+}
+impl Press {
+    fn send(self, event: Input) {
+        let event = if let Some(generation) = self.generation {
+            Input::Selected {
+                view: self.view,
+                generation,
+                event: Box::new(event),
+            }
+        } else {
+            event
+        };
+        self.completion.send(event);
+    }
 }
 struct Plan {
     toast: Toast,
@@ -105,6 +122,7 @@ pub struct Display {
     screen: usize,
     clipboard_owner: Window,
     clipboard: Option<String>,
+    capacity: Option<interaction::Capacity>,
 }
 
 impl Display {
@@ -211,6 +229,7 @@ impl Display {
             screen,
             clipboard_owner,
             clipboard: None,
+            capacity: None,
         })
     }
     pub fn desktop(&self) -> &Desktop {
@@ -220,6 +239,7 @@ impl Display {
         self.x.stream().as_fd().try_clone_to_owned()
     }
     pub fn clear(&mut self) {
+        self.close_capacity();
         self.press = None;
         for entry in std::mem::take(&mut self.windows)
             .into_values()
@@ -785,6 +805,16 @@ impl Display {
             fit,
             completes,
             closed_menus,
+            expandable: self
+                .windows
+                .values()
+                .filter_map(|entry| {
+                    entry
+                        .toast
+                        .view
+                        .map(|view| (view, entry.layout.clipped || entry.state.expanded))
+                })
+                .collect(),
         }
     }
 
@@ -838,6 +868,9 @@ impl Display {
                 add(icon);
             }
         }
+        if let Some(capacity) = &self.capacity {
+            add(capacity.until);
+        }
         for entry in &self.retiring {
             add(tick.min(entry.motion.start.saturating_add(entry.motion.duration)));
         }
@@ -846,6 +879,9 @@ impl Display {
 
     fn animate(&mut self) -> Result<()> {
         let at = now();
+        if self.capacity.as_ref().is_some_and(|c| c.until <= at) {
+            self.close_capacity();
+        }
         let mut windows = std::mem::take(&mut self.windows);
         for entry in windows.values_mut() {
             let moved = self.move_to(entry, at, false)?;
@@ -1001,6 +1037,7 @@ impl Display {
             target,
             button: e.detail,
             completion,
+            generation: None,
         });
     }
 
@@ -1055,7 +1092,7 @@ impl Display {
         time: u32,
     ) -> Result<()> {
         let view = press.view;
-        let target = match press.target {
+        let target = match press.target.clone() {
             Target::Body
                 if entry.toast.connected
                     && entry.toast.actions.iter().any(|a| a.key == "default") =>
@@ -1078,12 +1115,12 @@ impl Display {
         };
         match target {
             Target::Dismiss => {
-                press.completion.send(Input::Dismiss(view));
+                press.send(Input::Dismiss(view));
             }
             Target::Expand if entry.layout.clipped || entry.state.expanded => {
                 entry.state.expanded = !entry.state.expanded;
                 entry.state.scroll = 0;
-                press.completion.send(Input::Pause {
+                press.send(Input::Pause {
                     view,
                     reason: Pause::Expanded,
                     active: entry.state.expanded,
@@ -1092,8 +1129,9 @@ impl Display {
             }
             Target::More if entry.toast.connected => {
                 entry.state.menu = true;
+                entry.state.all_actions = false;
                 entry.state.menu_offset = 0;
-                press.completion.send(Input::Pause {
+                press.send(Input::Pause {
                     view,
                     reason: Pause::Menu,
                     active: true,
@@ -1103,7 +1141,7 @@ impl Display {
             Target::Cancel => {
                 entry.state.menu = false;
                 entry.state.prompt = None;
-                press.completion.send(Input::Pause {
+                press.send(Input::Pause {
                     view,
                     reason: Pause::Menu,
                     active: false,
@@ -1117,7 +1155,7 @@ impl Display {
                         Self::pause(input, view, Pause::Menu, false);
                         self.refresh = true;
                     }
-                    press.completion.send(Input::Action {
+                    press.send(Input::Action {
                         view,
                         key: action.key.clone(),
                         token,
@@ -1141,20 +1179,21 @@ impl Display {
                     self.settings.links.confirmation,
                 ) {
                     entry.state.prompt = Some(index);
+                    entry.state.preview = None;
                     entry.state.prompt_scroll = 0;
-                    press.completion.send(Input::Pause {
+                    press.send(Input::Pause {
                         view,
                         reason: Pause::Menu,
                         active: true,
                     });
                     self.refresh = true;
                 } else {
-                    self.open_link(entry, index, press.completion);
+                    self.open_link(entry, index, press);
                 }
             }
             Target::Open => {
                 if let Some(index) = entry.state.prompt {
-                    self.open_link(entry, index, press.completion);
+                    self.open_link(entry, index, press);
                 }
             }
             Target::Copy => {
@@ -1176,11 +1215,11 @@ impl Display {
         Ok(())
     }
 
-    fn open_link(&mut self, entry: &mut WindowView, index: usize, completion: Permit<Input>) {
+    fn open_link(&mut self, entry: &mut WindowView, index: usize, press: Press) {
         entry.state.prompt = None;
         entry.state.preview = None;
         self.refresh = true;
-        completion.send(Input::OpenLink {
+        press.send(Input::OpenLink {
             view: entry.toast.view.unwrap(),
             index,
         });
@@ -1308,6 +1347,25 @@ impl Display {
                             self.cancel_overlay(input, Some((p.root_x.into(), p.root_y.into())));
                         }
                     }
+                }
+                XEvent::ButtonPress(e)
+                    if self.capacity.as_ref().is_some_and(|c| c.window == e.event) => {}
+                XEvent::ButtonRelease(e)
+                    if e.detail == 1
+                        && self.capacity.as_ref().is_some_and(|c| c.window == e.event) =>
+                {
+                    self.close_capacity();
+                    if let Some(reply) = input.reserve(true) {
+                        reply.send(Input::Interaction(grelot_core::Event::OpenPending {
+                            request: 0,
+                        }));
+                    }
+                }
+                XEvent::Expose(e)
+                    if e.count == 0
+                        && self.capacity.as_ref().is_some_and(|c| c.window == e.window) =>
+                {
+                    self.paint_capacity()?;
                 }
                 XEvent::Expose(e) if e.count == 0 => {
                     if let Some(entry) = self.find(e.window) {
