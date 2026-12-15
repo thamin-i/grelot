@@ -592,3 +592,34 @@ def test_m07_simulated_lock_during_panel_entry():
     assert log.returncode==0, log.stdout+log.stderr
     assert "cancelled focus entry and closed Pending; only toast returned" in log.stdout
     print(log.stdout.strip())
+
+
+def test_m07_keyboard_chord_accepts_modifier_first_release(tmp_path):
+    async def run():
+        env = environment(tmp_path, "animation.enabled=false\n")
+        with X11() as display:
+            app = display.keyboard()
+            app_focus(app)
+            async with clients() as (bus,), daemon(env, bus) as (_, unique):
+                seen = listen(bus, unique)
+                ident = await send(bus, "Keyboard chord", "Fixture body",
+                                   actions=("default", "Open", "first", "First", "last", "Last"),
+                                   hints={"resident": Variant("b", True)})
+                await let_status(bus, lambda s: s["visible_count"] == 1)
+                assert result(await control(bus, "ShowActions", "a{sv}", target(ident))) == []
+                panel, = wait_for(lambda: named("Grelot keyboard"))
+                wait_for(lambda: focused() == panel)
+                await asyncio.sleep(.075)
+                try:
+                    for _ in range(2):
+                        tool("xdotool", "keydown", "Shift_L", "keydown", "Tab", "keyup", "Shift_L", "keyup", "Tab")
+                        await asyncio.sleep(.075)
+                finally:
+                    tool("xdotool", "keyup", "Shift_L", "Tab")
+                key("Return")
+                await wait_signals(seen, 2)
+                assert seen[-1] == ("ActionInvoked", bus.unique_name, [ident, "last"])
+                assert named("Grelot keyboard") == [panel] and mapped_windows()
+                key("Escape")
+                wait_for(lambda: not named("Grelot keyboard") and focused() == app)
+    asyncio.run(run())

@@ -144,7 +144,7 @@ enum Key {
     Exit,
 }
 struct Stroke {
-    key: gdk::Key,
+    keycode: u32,
     cmd: Key,
     selection: (View, u64),
     target: Option<Target>,
@@ -502,14 +502,15 @@ impl Controller {
         let controller = gtk4::EventControllerKey::new();
         controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        controller.connect_key_pressed(move |_, key, _, mods| {
-            weak.upgrade()
-                .map_or(glib::Propagation::Proceed, |this| this.key_press(key, mods))
+        controller.connect_key_pressed(move |_, key, keycode, mods| {
+            weak.upgrade().map_or(glib::Propagation::Proceed, |this| {
+                this.key_press(key, keycode, mods)
+            })
         });
         let weak = Rc::downgrade(self);
-        controller.connect_key_released(move |source, key, _, _| {
+        controller.connect_key_released(move |source, _, keycode, _| {
             if let Some(this) = weak.upgrade() {
-                this.key_release(key, source.current_event_time());
+                this.key_release(keycode, source.current_event_time());
             }
         });
         window.add_controller(controller);
@@ -601,7 +602,7 @@ impl Controller {
         }
     }
 
-    fn key_press(&self, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagation {
+    fn key_press(&self, key: gdk::Key, keycode: u32, mods: gdk::ModifierType) -> glib::Propagation {
         let Some(selection) = self.selection.get() else {
             return glib::Propagation::Proceed;
         };
@@ -611,7 +612,7 @@ impl Controller {
         if self.pressed.borrow().is_none() {
             let target = self.display.borrow().keyboard_target(selection.0);
             *self.pressed.borrow_mut() = Some(Stroke {
-                key,
+                keycode,
                 cmd,
                 selection,
                 target,
@@ -620,8 +621,14 @@ impl Controller {
         glib::Propagation::Stop
     }
 
-    fn key_release(self: &Rc<Self>, key: gdk::Key, time: u32) {
-        if self.pressed.borrow().as_ref().is_none_or(|p| p.key != key) {
+    fn key_release(self: &Rc<Self>, keycode: u32, time: u32) {
+        // The key symbol can change when a modifier is released first.
+        if self
+            .pressed
+            .borrow()
+            .as_ref()
+            .is_none_or(|p| p.keycode != keycode)
+        {
             return;
         }
         let stroke = self.pressed.borrow_mut().take().unwrap();
