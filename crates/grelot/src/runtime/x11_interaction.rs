@@ -3,6 +3,7 @@ use grelot_core::{Event as CoreEvent, Row};
 
 pub(super) struct Capacity {
     pub window: Window,
+    pub output: Output,
     gc: Gcontext,
     width: u16,
     height: u16,
@@ -358,6 +359,14 @@ impl Display {
     pub fn show_recovery(&mut self, mode: Recovery) -> Result<()> {
         self.clear_recovery()?;
         let output = self.desktop.route(&self.settings.layout.output, None);
+        let urgency = if matches!(&mode, Recovery::Summary { .. }) {
+            Urgency::Normal
+        } else {
+            Urgency::Critical
+        };
+        if self.fullscreen_held(output, urgency) {
+            return Ok(());
+        }
         let Some(monitor) = self
             .desktop
             .monitors
@@ -515,6 +524,28 @@ impl Display {
         Ok(())
     }
 
+    pub(super) fn hide_fullscreen_recovery(&mut self) -> Result<()> {
+        let cards: Vec<_> = self
+            .recovery
+            .values()
+            .filter(|card| {
+                self.fullscreen_held(
+                    card.output,
+                    if card.row.is_some() {
+                        Urgency::Critical
+                    } else {
+                        Urgency::Normal
+                    },
+                )
+            })
+            .map(|card| card.window)
+            .collect();
+        for window in cards {
+            self.remove_card(window)?;
+        }
+        Ok(())
+    }
+
     fn remove_card(&mut self, window: Window) -> Result<()> {
         if let Some(card) = self.recovery.get(&window) {
             self.x.destroy_window(window)?.check()?;
@@ -633,6 +664,9 @@ impl Display {
         else {
             return Ok(());
         };
+        if self.fullscreen_held(monitor.id, Urgency::Normal) {
+            return Ok(());
+        }
         let width = monitor.rect.w.clamp(1, 320) as u16;
         let height = 74;
         let at = monitor.rect.bottom().saturating_sub(i32::from(height) + 12);
@@ -682,6 +716,7 @@ impl Display {
         }
         self.capacity = Some(Capacity {
             window,
+            output: monitor.id,
             gc,
             width,
             height,
@@ -713,10 +748,11 @@ impl Display {
         Ok(())
     }
 
-    pub(super) fn close_capacity(&mut self) {
+    pub(super) fn close_capacity(&mut self) -> Result<()> {
         if let Some(capacity) = self.capacity.take() {
-            let _ = self.x.destroy_window(capacity.window);
-            let _ = self.x.free_gc(capacity.gc);
+            self.x.destroy_window(capacity.window)?.check()?;
+            self.x.free_gc(capacity.gc)?.check()?;
         }
+        Ok(())
     }
 }

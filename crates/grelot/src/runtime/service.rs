@@ -6,7 +6,7 @@ use super::{
     channel::{Inbox, Port},
     content,
     geometry::Desktop,
-    id, media,
+    i3, id, logind, media,
 };
 use crate::{diagnostics::Event, storage};
 use gio::{DBusCallFlags, DBusConnection, DBusMethodInvocation, prelude::CancellableExt};
@@ -48,9 +48,13 @@ struct Service {
     next_owner: core::Sender,
     ready: bool,
     frames: Port<Draw>,
-    ui: Port<Command>,
+    ui: Port<(u64, Command)>,
     authorizing: usize,
     status: grelot_protocol::control::Status,
+    hold_calls: BTreeMap<core::Request, DBusMethodInvocation>,
+    hold_serial: core::Request,
+    hold_ids: std::fs::File,
+    safety: Port<Input>,
     focus_call: Option<(u64, DBusMethodInvocation)>,
     pending_call: Option<DBusMethodInvocation>,
     pending_dirty: bool,
@@ -71,12 +75,16 @@ struct Service {
     dirty: bool,
     epoch: Arc<AtomicU64>,
     selection_epoch: Arc<AtomicU64>,
+    presentation_epoch: Arc<AtomicU64>,
     flight: Option<BTreeSet<core::Id>>,
     mapped: BTreeSet<core::Id>,
     closed: VecDeque<Closing>,
     deadline: Option<Source>,
     settings: Arc<config::Settings>,
     desktop: Desktop,
+    fullscreen: BTreeSet<core::Output>,
+    i3: Option<i3::Watcher>,
+    i3_rules: Vec<i3::Rule>,
     fit: BTreeMap<core::Output, usize>,
     decorations: BTreeMap<core::Revision, Decoration>,
     parsed: BTreeMap<core::Revision, Arc<content::Content>>,
@@ -156,11 +164,14 @@ fn claim(connection: &DBusConnection, name: &str, stop: &Stop) -> Result<(), Eve
 
 pub(super) struct Link {
     pub frames: Port<Draw>,
-    pub ui: Port<Command>,
+    pub ui: Port<(u64, Command)>,
     pub completions: Port<Input>,
     pub events: Inbox<Input>,
+    pub safety: Port<Input>,
+    pub safety_events: Inbox<Input>,
     pub epoch: Arc<AtomicU64>,
     pub selection_epoch: Arc<AtomicU64>,
+    pub presentation_epoch: Arc<AtomicU64>,
 }
 
 pub(super) fn run(
@@ -240,8 +251,11 @@ fn serve(
         ui,
         completions,
         events,
+        safety,
+        safety_events,
         epoch,
         selection_epoch,
+        presentation_epoch,
     } = link;
     let endpoint = Endpoint::configured().map_err(|_| Event::NamesUnavailable)?;
     let control_name = endpoint.name().to_owned();
@@ -255,6 +269,8 @@ fn serve(
         .and_then(|node| node.lookup_interface(&control_name))
         .ok_or(Event::BusUnavailable)?;
     let fit = BTreeMap::new();
+    let fullscreen = desktop.fullscreen.clone();
+    let hold_ids = std::fs::File::open("/dev/urandom").map_err(|_| Event::BusUnavailable)?;
     let engine = core::Engine::new(
         lifecycle_settings(&settings),
         desktop.outputs(&fit, settings.behavior.max_visible as usize),
@@ -294,6 +310,10 @@ fn serve(
         ui,
         authorizing: 0,
         status: Default::default(),
+        hold_calls: BTreeMap::new(),
+        hold_serial: 0,
+        hold_ids,
+        safety,
         focus_call: None,
         pending_call: None,
         pending_dirty: false,
@@ -314,12 +334,16 @@ fn serve(
         dirty: false,
         epoch,
         selection_epoch,
+        presentation_epoch,
         flight: None,
         mapped: BTreeSet::new(),
         closed: VecDeque::new(),
         deadline: None,
         settings,
         desktop,
+        fullscreen,
+        i3: None,
+        i3_rules: Vec::new(),
         fit,
         decorations: BTreeMap::new(),
         parsed: BTreeMap::new(),
@@ -379,17 +403,39 @@ fn serve(
             }
         }
     });
-    // The global session bus serializes these two startup requests. Any
-    // activation request queued by the bus is dispatched after readiness.
-    claim(connection, state.borrow().endpoint.name(), &stop)?;
-    claim(connection, wire::NAME, &stop)?;
-    {
+    let safety_incoming = safety_events.attach(context, {
+        let weak = Rc::downgrade(&state);
+        move |event| {
+            if let Some(state) = weak.upgrade() {
+                Service::input(&state, event);
+            }
+        }
+    });
+    let logind = logind::watch(context, {
+        let weak = Rc::downgrade(&state);
+        move |locked| {
+            if let Some(state) = weak.upgrade() {
+                Service::transition(&state, core::Event::AutomaticLock(locked), None);
+            }
+        }
+    });
+    // Claim only after the bounded initial lock probe. Clients queued by
+    // activation are dispatched after readiness and inherit that state.
+    let startup = (|| {
+        claim(connection, state.borrow().endpoint.name(), &stop)?;
+        claim(connection, wire::NAME, &stop)?;
         let mut service = state.borrow_mut();
+        let mut watcher = i3::Watcher::new(service.completions.clone(), stop.clone());
+        watcher.set_path(service.desktop.i3_socket.clone());
+        service.i3 = Some(watcher);
         service.storage.configure(policy, true);
         service.ready = true;
+        Ok(())
+    })();
+    if startup.is_ok() {
+        #[cfg(test)]
+        tests::schedule_loss(context, &state);
     }
-    #[cfg(test)]
-    tests::schedule_loss(context, &state);
     let weak = Rc::downgrade(&state);
     let incoming = events.attach(context, move |event| {
         if let Some(state) = weak.upgrade() {
@@ -398,10 +444,12 @@ fn serve(
             }
         }
     });
-    if !stop.requested() {
+    if startup.is_ok() && !stop.requested() {
         stop.service.run();
     }
+    drop(logind);
     incoming.destroy();
+    safety_incoming.destroy();
     for (_, cancel) in state.borrow().launches.values() {
         cancel.cancel();
     }
@@ -412,7 +460,7 @@ fn serve(
     gio::prelude::ObjectExt::disconnect(connection, closed);
     let _ = connection.unregister_object(notification_object);
     let _ = connection.unregister_object(control_object);
-    Ok(())
+    startup
 }
 
 impl Service {
@@ -627,10 +675,7 @@ impl Service {
                     }
                     if !fit.is_empty() && epoch == s.epoch.load(Ordering::Acquire) && s.fit != fit {
                         s.fit = fit;
-                        Some(
-                            s.desktop
-                                .outputs(&s.fit, s.settings.behavior.max_visible as usize),
-                        )
+                        Some(s.outputs())
                     } else {
                         None
                     }
@@ -670,18 +715,33 @@ impl Service {
                 Self::drive(state);
             }
             Input::Desktop(desktop) => {
-                let outputs = {
-                    let mut s = state.borrow_mut();
-                    if s.desktop.monitors != desktop.monitors {
-                        s.fit.clear();
-                        s.invalidate_frame();
+                let mut s = state.borrow_mut();
+                if s.desktop.monitors != desktop.monitors {
+                    s.fit.clear();
+                    s.invalidate_frame();
+                }
+                if s.desktop.i3_socket != desktop.i3_socket {
+                    s.i3_rules.clear();
+                    if let Some(watcher) = &mut s.i3 {
+                        watcher.set_path(desktop.i3_socket.clone());
                     }
-                    s.desktop = desktop;
-                    s.desktop
-                        .outputs(&s.fit, s.settings.behavior.max_visible as usize)
-                };
-                Self::transition(state, core::Event::Outputs(outputs), None);
+                }
+                s.desktop = desktop;
+                drop(s);
+                Self::update_outputs(state);
             }
+            Input::I3 { epoch, rules } => {
+                let mut s = state.borrow_mut();
+                if s.i3
+                    .as_ref()
+                    .is_some_and(|watcher| watcher.epoch() == epoch)
+                {
+                    s.i3_rules = rules;
+                    drop(s);
+                    Self::update_outputs(state);
+                }
+            }
+            Input::SuppressionFailed => state.borrow().stop.fail(Event::DisplayUnavailable),
             Input::Parsed(revision, content) => {
                 let mut s = state.borrow_mut();
                 s.parsing.remove(&revision);
@@ -793,6 +853,32 @@ impl Service {
             ),
             Input::OpenLink { view, index } => Self::open_link(state, view, index),
         }
+    }
+
+    fn outputs(&self) -> core::Outputs {
+        let mut outputs = self
+            .desktop
+            .outputs(&self.fit, self.settings.behavior.max_visible as usize);
+        for id in &self.fullscreen {
+            if let Some(output) = outputs.active.get_mut(id) {
+                output.fullscreen = true;
+            }
+        }
+        outputs
+    }
+
+    fn update_outputs(state: &Shared) {
+        let mut s = state.borrow_mut();
+        let mut fullscreen = s.desktop.fullscreen.clone();
+        fullscreen.extend(i3::affected(&s.desktop, &s.i3_rules));
+        if s.fullscreen != fullscreen {
+            s.fullscreen = fullscreen.clone();
+            s.invalidate_frame();
+            s.post(Command::Fullscreen(fullscreen));
+        }
+        let outputs = s.outputs();
+        drop(s);
+        Self::transition(state, core::Event::Outputs(outputs), None);
     }
 
     fn purge(&mut self, call: DBusMethodInvocation) {
@@ -1100,22 +1186,32 @@ impl Service {
         });
         for effect in effects {
             match effect {
-                core::Effect::Reply(_, reply) => {
-                    let Some(invocation) = invocation.take() else {
+                core::Effect::Reply(request, reply) => {
+                    let Some(invocation) = invocation
+                        .take()
+                        .or_else(|| state.borrow_mut().hold_calls.remove(&request))
+                    else {
                         continue;
                     };
                     match reply {
                         Ok(core::Reply::Accepted(revision)) => invocation
                             .return_value(Some(&wire::Reply::Id(revision.id.get()).encode())),
                         Ok(core::Reply::Done) => invocation.return_value(None),
+                        Ok(core::Reply::Hold(hold)) => {
+                            invocation.return_value(Some(&(hold,).to_variant()))
+                        }
+                        Ok(core::Reply::HoldStatus(status)) => {
+                            let status = match status {
+                                core::HoldState::Pending => "pending",
+                                core::HoldState::Active => "active",
+                                core::HoldState::Absent => "absent",
+                            };
+                            invocation.return_value(Some(&(status,).to_variant()));
+                        }
                         Ok(core::Reply::Dismissed(count)) => {
                             invocation.return_value(Some(&(count as u32,).to_variant()))
                         }
                         Err(error) => state.borrow().error(invocation, wire_error(error)),
-                        Ok(_) => invocation.return_dbus_error(
-                            NOT_SUPPORTED,
-                            "Control operations are unavailable.",
-                        ),
                     }
                 }
                 core::Effect::Closed {
@@ -1168,15 +1264,37 @@ impl Service {
                     media.first_display(engine, revision, clock(), completions);
                 }
                 core::Effect::HideAll(generation) => {
-                    state.borrow_mut().recovery_hidden = true;
-                    state.borrow().post(Command::Suppress(generation))
+                    let mut s = state.borrow_mut();
+                    s.recovery_hidden = true;
+                    s.presentation_epoch.fetch_add(1, Ordering::AcqRel);
+                    s.present_pending = false;
+                    if let Some(call) = s.pending_call.take() {
+                        s.error(call, WireError::Locked);
+                    }
+                    s.invalidate_frame();
+                    if let Some(reply) = s.safety.reserve(true) {
+                        s.post(Command::Suppress { generation, reply });
+                    } else {
+                        s.stop.fail(Event::ChannelFailure);
+                    }
+                }
+                core::Effect::SuppressionEnded(_) => {
+                    state
+                        .borrow()
+                        .presentation_epoch
+                        .fetch_add(1, Ordering::AcqRel);
                 }
                 core::Effect::StopAudio(generation) => {
                     let mut s = state.borrow_mut();
                     let Service {
-                        media, completions, ..
+                        media,
+                        safety,
+                        stop,
+                        ..
                     } = &mut *s;
-                    media.stop_all(completions, generation);
+                    if !media.stop_all(safety, generation) {
+                        stop.fail(Event::ChannelFailure);
+                    }
                 }
                 core::Effect::Deadline(next) => Self::deadline(state, next),
                 core::Effect::Selection {
@@ -1246,11 +1364,9 @@ impl Service {
         if let Command::Selection { generation, .. } = &command {
             self.selection_epoch.store(*generation, Ordering::Release);
         }
-        if !self
-            .ui
-            .reserve(true)
-            .is_some_and(|permit| permit.send(command))
-        {
+        if !self.ui.reserve(true).is_some_and(|permit| {
+            permit.send((self.presentation_epoch.load(Ordering::Acquire), command))
+        }) {
             self.stop.fail(Event::ChannelFailure);
         }
     }
@@ -1314,7 +1430,7 @@ impl Service {
 
     fn drive(state: &Shared) {
         let mut s = state.borrow_mut();
-        if s.stop.requested() {
+        if s.stop.requested() || !s.ready {
             return;
         }
         control::publish(&mut s);
@@ -1406,6 +1522,7 @@ impl Service {
                     item.notice().output == monitor.id
                         && item.view().is_none()
                         && item.state() == core::State::Waiting
+                        && !s.engine.media_suppressed(item.revision().id)
                 })
                 .collect();
             queue.sort_by_key(|item| {
@@ -1570,6 +1687,11 @@ fn lifecycle_settings(s: &config::Settings) -> core::Settings {
         critical_respect_timeout: s.behavior.critical_respect_timeout,
         stack_tags: s.compatibility.stack_tags,
         persistent: s.pending.persistent,
+        fullscreen: match s.behavior.fullscreen {
+            config::Fullscreen::Show => core::Fullscreen::Show,
+            config::Fullscreen::CriticalOnly => core::Fullscreen::CriticalOnly,
+            config::Fullscreen::Suppress => core::Fullscreen::Suppress,
+        },
         hover: match s.behavior.pause_on_hover {
             config::Hover::Always => core::Hover::Always,
             config::Hover::DefaultOnly => core::Hover::DefaultOnly,
@@ -1600,7 +1722,6 @@ fn lifecycle_settings(s: &config::Settings) -> core::Settings {
                 .reserved_critical_memory_mib
                 .saturating_mul(1 << 20),
         },
-        ..core::Settings::default()
     }
 }
 

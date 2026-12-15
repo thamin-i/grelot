@@ -2,7 +2,7 @@ use super::{Input, channel::Port, content};
 use crate::{
     diagnostics::{Event, Fault, Sink},
     media::{
-        audio::{Audio, Scope, Ticket},
+        audio::{Audio, Ticket},
         files,
         pool::{self, Cancel, Completion, Pool, Task},
         sources::{self, Raw, Sounds, Source},
@@ -467,21 +467,23 @@ impl Runtime {
             _ => false,
         }
     }
-    pub fn stop_all(&mut self, port: &Port<Input>, generation: u64) {
+    pub fn stop_all(&mut self, port: &Port<Input>, generation: u64) -> bool {
         for job in self.jobs.values() {
             pool::cancel(&job.token);
         }
         for clip in self.playing.values().flatten() {
             clip.ticket.cancel();
         }
-        if let Some(reply) = port.reserve(true) {
-            if let Some(audio) = &self.audio {
-                audio.stop(Scope::All, move || {
-                    reply.send(Input::AudioStopped(generation));
-                });
-            } else {
+        let Some(reply) = port.reserve(true) else {
+            return false;
+        };
+        if let Some(audio) = &self.audio {
+            audio.suppress(move || {
                 reply.send(Input::AudioStopped(generation));
-            }
+            });
+            true
+        } else {
+            reply.send(Input::AudioStopped(generation))
         }
     }
 }

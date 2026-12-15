@@ -61,6 +61,33 @@ Run `grelotctl pending purge` and confirm to delete saved entries. Scripts use
 `grelotctl pending purge --yes`. Purge preserves live notifications. SQLite
 secure deletion cannot erase copies in backups or guarantee physical erasure.
 
+## Locking and fullscreen
+
+Fullscreen handling follows each toast`s output. Set `behavior.fullscreen` to
+`critical-only` (default), `show`, or `suppress`. Grelot uses visible X11
+fullscreen windows and also observes i3`s read-only IPC when available.
+An X11-only session may miss fullscreen split containers. Fullscreen handling offers best-effort notification suppression during
+screen sharing.
+
+When available, systemd-logind supplies automatic lock state for the matching
+X11 session. Authorized `grelotctl lock` returns an opaque hold ID once
+notification windows and audio are suppressed. Keep that ID private and pass
+it to `grelotctl unlock` through a private, nonterminal pipe after successful
+screen unlock. Close the writer so the CLI receives EOF. Each hold is released
+separately. If the reply is lost, the operation may have taken effect.
+
+[The foreground i3lock example](support/i3/grelot-lock.py) uses Python 3 and
+PyGObject. It generates an ID privately, requests `LockWithId`, and checks
+uncertain outcomes using `CheckHold` on the original verified daemon. It
+runs `i3lock --nofork` even when notification suppression cannot be confirmed.
+It releases its hold only after successful foreground locker exit. Keep the
+example`s standard error available for reports. If you built Grelot with a
+custom `GRELOT_CONTROL_OWNER`, supply the same owner to the example.
+
+Grelot controls only its notification surfaces and audio. i3lock secures the
+session. See the [i3lock manual](https://manpages.debian.org/trixie/i3lock/i3lock.1.en.html)
+and the [logind session interface](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html).
+
 ## Check your configuration
 
 Run `grelotctl config validate` to check `$XDG_CONFIG_HOME/grelot/config.toml`.

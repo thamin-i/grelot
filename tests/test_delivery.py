@@ -217,6 +217,7 @@ class X11:
         root=self.x.XDefaultRootWindow(self.display)
         request=self.x.XCreateSimpleWindow(self.display,root,0,0,1,1,0,0,0)
         selected,target,property_=(atom(name) for name in (b"CLIPBOARD",b"UTF8_STRING",b"GRELOT_FIXTURE_CLIPBOARD"))
+        wait_for(lambda: self.x.XGetSelectionOwner(self.display, selected))
         self.x.XConvertSelection(self.display,selected,target,property_,request,0)
         self.x.XSync(self.display,0)
 

@@ -10,7 +10,7 @@ use grelot_core::{self as core, Action, ActionSource, Id, Navigation, Revision, 
 use gtk4::{gdk, prelude::*};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::{
         Arc,
@@ -43,7 +43,11 @@ pub(super) enum Command {
         generation: u64,
         reply: Permit<Input>,
     },
-    Suppress(u64),
+    Fullscreen(BTreeSet<core::Output>),
+    Suppress {
+        generation: u64,
+        reply: Permit<Input>,
+    },
 }
 
 pub(super) enum Recovery {
@@ -144,6 +148,7 @@ pub(super) struct Controller {
     input: Port<Input>,
     epoch: Arc<AtomicU64>,
     selection_epoch: Arc<AtomicU64>,
+    presentation_epoch: Arc<AtomicU64>,
     settings: Arc<Settings>,
     selection: Cell<Option<(View, u64)>>,
     selected_action: RefCell<Option<String>>,
@@ -159,6 +164,7 @@ impl Controller {
         input: Port<Input>,
         epoch: Arc<AtomicU64>,
         selection_epoch: Arc<AtomicU64>,
+        presentation_epoch: Arc<AtomicU64>,
         settings: Arc<Settings>,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -166,6 +172,7 @@ impl Controller {
             input,
             epoch,
             selection_epoch,
+            presentation_epoch,
             settings,
             selection: Cell::new(None),
             selected_action: RefCell::new(None),
@@ -196,7 +203,30 @@ impl Controller {
         ready
     }
 
-    pub fn command(self: &Rc<Self>, command: Command) {
+    pub fn command(self: &Rc<Self>, epoch: u64, command: Command) {
+        // Odd epochs are locked. Even after an unlock, commands queued in a
+        // previous epoch cannot reopen presentation or restore old gestures.
+        let current = self.presentation_epoch.load(Ordering::Acquire);
+        if current != epoch || current % 2 != 0 {
+            match &command {
+                Command::Pending {
+                    generation: Some(generation),
+                    ..
+                } => {
+                    self.send(Input::PendingDrawn {
+                        generation: Some(*generation),
+                        opened: false,
+                    });
+                    return;
+                }
+                Command::Selection { view: Some(_), .. }
+                | Command::Picker(_)
+                | Command::Expand(_, _)
+                | Command::Capacity
+                | Command::Recover(_) => return,
+                _ => {}
+            }
+        }
         match command {
             Command::Selection {
                 view,
@@ -253,11 +283,25 @@ impl Controller {
             Command::ClearRecovery { generation, reply } => {
                 self.clear_recovery(generation, reply);
             }
-            Command::Suppress(generation) => {
+            Command::Fullscreen(outputs) => {
+                if self.display.borrow_mut().hide_fullscreen(outputs).is_err() {
+                    self.send(Input::SuppressionFailed);
+                }
+            }
+            Command::Suppress { generation, reply } => {
                 self.selection.set(None);
                 self.shutdown();
-                self.display.borrow_mut().clear();
-                self.event(core::Event::UiSuppressed(generation));
+                if self.gtk_ready.get() == Some(true) {
+                    if let Some(display) = gdk::Display::default() {
+                        display.sync();
+                    }
+                }
+                let result = if self.display.borrow_mut().suppress().is_ok() {
+                    Input::Interaction(core::Event::UiSuppressed(generation))
+                } else {
+                    Input::SuppressionFailed
+                };
+                reply.send(result);
             }
         }
     }

@@ -1,6 +1,9 @@
 use grelot_config::Position;
 use grelot_core::{Output, OutputInfo, Outputs};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -43,6 +46,9 @@ pub struct Desktop {
     pub monitors: Vec<Monitor>,
     pub pointer: Option<(i32, i32)>,
     pub focused: Option<Rect>,
+    pub fullscreen: BTreeSet<Output>,
+    pub i3_socket: Option<PathBuf>,
+    pub own_windows: BTreeSet<u32>,
 }
 impl Desktop {
     pub fn root(rect: Rect) -> Self {
@@ -85,6 +91,9 @@ impl Desktop {
                     && !occupied.contains(&previous.id)
                     && previous.names.iter().any(|name| m.names.contains(name))
             }) {
+                if self.fullscreen.remove(&m.id) {
+                    self.fullscreen.insert(previous.id);
+                }
                 m.id = previous.id;
             }
         }
@@ -147,7 +156,7 @@ impl Desktop {
                         m.id,
                         OutputInfo {
                             slots: counts.get(&m.id).copied().unwrap_or(max),
-                            fullscreen: false,
+                            fullscreen: self.fullscreen.contains(&m.id),
                         },
                     )
                 })
@@ -362,6 +371,7 @@ mod tests {
             ],
             pointer: Some((50, 50)),
             focused: Some(rect(500, 100, 500, 400)),
+            ..Desktop::default()
         };
         d.normalize();
         assert_eq!(d.monitors.len(), 2);

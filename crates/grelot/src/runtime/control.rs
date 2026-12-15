@@ -1,5 +1,6 @@
 use super::*;
-use grelot_protocol::control::{Reply, Request, Scope, Status, StatusChanged, Target};
+use grelot_protocol::control::{HoldId, Reply, Request, Scope, Status, StatusChanged, Target};
+use std::io::Read;
 
 pub(super) fn authorize(
     state: &Shared,
@@ -60,6 +61,13 @@ fn dispatch(state: &Shared, request: Request, invocation: DBusMethodInvocation) 
         let mut s = state.borrow_mut();
         publish(&mut s);
         invocation.return_value(Some(&Reply::Status(s.status.clone()).encode()));
+        return;
+    }
+    if matches!(
+        request,
+        Request::Lock | Request::LockWithId(_) | Request::CheckHold(_) | Request::Unlock(_)
+    ) {
+        dispatch_hold(state, request, invocation);
         return;
     }
     let mut s = state.borrow_mut();
@@ -123,6 +131,56 @@ fn dispatch(state: &Shared, request: Request, invocation: DBusMethodInvocation) 
     drop(s);
     Service::consume(state, effects, Some(invocation));
     Service::drive(state);
+}
+
+fn dispatch_hold(state: &Shared, operation: Request, invocation: DBusMethodInvocation) {
+    use grelot_core::Event as E;
+    let mut s = state.borrow_mut();
+    s.hold_serial = s
+        .hold_serial
+        .checked_add(1)
+        .expect("hold request sequence exhausted");
+    let request = s.hold_serial;
+    let acquiring = matches!(operation, Request::Lock | Request::LockWithId(_));
+    if acquiring && s.hold_calls.len() >= 32 {
+        s.error(invocation, WireError::ActionUnavailable);
+        return;
+    }
+    let event = match operation {
+        Request::Lock => {
+            let mut random = [0; 16];
+            if s.hold_ids.read_exact(&mut random).is_err() {
+                s.error(invocation, WireError::ActionUnavailable);
+                return;
+            }
+            use std::fmt::Write;
+            let mut hold = String::with_capacity(32);
+            for byte in random {
+                let _ = write!(hold, "{byte:02x}");
+            }
+            let hold = HoldId::new(hold).expect("hex identifier");
+            E::Acquire {
+                request,
+                hold: hold.as_str().into(),
+            }
+        }
+        Request::LockWithId(hold) => E::Acquire {
+            request,
+            hold: hold.as_str().into(),
+        },
+        Request::CheckHold(hold) => E::CheckHold {
+            request,
+            hold: hold.as_str().into(),
+        },
+        Request::Unlock(hold) => E::Release {
+            request,
+            hold: hold.as_str().into(),
+        },
+        _ => unreachable!(),
+    };
+    s.hold_calls.insert(request, invocation);
+    drop(s);
+    Service::transition(state, event, None);
 }
 
 fn translate(s: &Service, request: Request) -> Result<Option<core::Event>, WireError> {

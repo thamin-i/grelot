@@ -3,8 +3,10 @@ mod channel;
 mod content;
 mod discover;
 mod geometry;
+mod i3;
 mod interaction;
 mod layout;
+mod logind;
 mod media;
 mod motion;
 mod service;
@@ -79,6 +81,11 @@ enum Input {
         index: usize,
     },
     Desktop(geometry::Desktop),
+    I3 {
+        epoch: u64,
+        rules: Vec<i3::Rule>,
+    },
+    SuppressionFailed,
     Parsed(Revision, Arc<content::Content>),
     MediaDecoded(View, Option<content::Slot>, crate::media::pool::Completion),
     AudioStopped(u64),
@@ -176,13 +183,18 @@ pub fn run_with_config(settings: Settings, valid_config: bool, log: Sink) -> boo
         stop.fail(Event::ChannelFailure);
         return false;
     };
-    let Ok((ui_port, ui_events)) = channel::pair::<interaction::Command>() else {
+    let Ok((safety, safety_events)) = channel::pair::<Input>() else {
+        stop.fail(Event::ChannelFailure);
+        return false;
+    };
+    let Ok((ui_port, ui_events)) = channel::pair::<(u64, interaction::Command)>() else {
         stop.fail(Event::ChannelFailure);
         return false;
     };
     let display = Rc::new(RefCell::new(display));
     let epoch = Arc::new(AtomicU64::new(0));
     let selection_epoch = Arc::new(AtomicU64::new(0));
+    let presentation_epoch = Arc::new(AtomicU64::new(0));
     let (x_events, event_source) = x11::Events::attach(
         &ui,
         display.clone(),
@@ -195,13 +207,14 @@ pub fn run_with_config(settings: Settings, valid_config: bool, log: Sink) -> boo
         incoming.clone(),
         epoch.clone(),
         selection_epoch.clone(),
+        presentation_epoch.clone(),
         settings.clone(),
     );
     let control_source = ui_events.attach(&ui, {
         let controller = controller.clone();
         let x_events = x_events.clone();
-        move |command| {
-            controller.command(command);
+        move |(generation, command)| {
+            controller.command(generation, command);
             x_events.animate();
         }
     });
@@ -261,8 +274,11 @@ pub fn run_with_config(settings: Settings, valid_config: bool, log: Sink) -> boo
                         ui: ui_port,
                         completions: incoming,
                         events,
+                        safety,
+                        safety_events,
                         epoch,
                         selection_epoch,
+                        presentation_epoch,
                     },
                     worker_stop.clone(),
                 )

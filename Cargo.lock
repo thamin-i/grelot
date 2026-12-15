@@ -489,6 +489,8 @@ dependencies = [
  "resvg",
  "roxmltree 0.21.3",
  "rusqlite",
+ "serde",
+ "serde_json",
  "symphonia",
  "url",
  "x11rb",

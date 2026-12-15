@@ -125,6 +125,7 @@ pub struct Display {
     capacity: Option<interaction::Capacity>,
     recovery: BTreeMap<Window, interaction::RecoveryCard>,
     recovery_press: Option<(Window, u8, bool)>,
+    fullscreen: BTreeSet<Output>,
 }
 
 impl Display {
@@ -214,6 +215,7 @@ impl Display {
             settings,
             discovery,
             published: desktop.clone(),
+            fullscreen: desktop.fullscreen.clone(),
             desktop,
             shape,
             xi,
@@ -243,17 +245,76 @@ impl Display {
         self.x.stream().as_fd().try_clone_to_owned()
     }
     pub fn clear(&mut self) {
-        self.close_capacity();
-        let _ = self.clear_recovery();
+        let _ = self.suppress();
+    }
+
+    pub fn suppress(&mut self) -> Result<()> {
+        self.close_capacity()?;
+        self.clear_recovery()?;
         self.press = None;
+        self.hovered = None;
+        self.snapshot.clear();
+        self.refresh = false;
         for entry in std::mem::take(&mut self.windows)
             .into_values()
             .chain(std::mem::take(&mut self.retiring))
         {
-            let _ = self.destroy(entry);
+            self.destroy(entry)?;
         }
-        let _ = self.x.flush();
+        self.x.get_input_focus()?.reply()?;
+        Ok(())
     }
+
+    fn fullscreen_held(&self, output: Output, urgency: Urgency) -> bool {
+        self.fullscreen.contains(&output)
+            && match self.settings.behavior.fullscreen {
+                grelot_config::Fullscreen::Show => false,
+                grelot_config::Fullscreen::CriticalOnly => urgency != Urgency::Critical,
+                grelot_config::Fullscreen::Suppress => true,
+            }
+    }
+
+    pub fn hide_fullscreen(&mut self, fullscreen: BTreeSet<Output>) -> Result<()> {
+        self.fullscreen = fullscreen;
+        let hidden: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|(_, entry)| self.fullscreen_held(entry.toast.output, entry.toast.urgency))
+            .map(|(&id, _)| id)
+            .collect();
+        if self
+            .press
+            .as_ref()
+            .is_some_and(|press| hidden.contains(&id(press.view)))
+        {
+            self.press = None;
+        }
+        if self.hovered.is_some_and(|view| hidden.contains(&id(view))) {
+            self.hovered = None;
+        }
+        let mut snapshot = std::mem::take(&mut self.snapshot);
+        snapshot.retain(|toast| !self.fullscreen_held(toast.output, toast.urgency));
+        self.snapshot = snapshot;
+        for id in hidden {
+            let entry = self.windows.remove(&id).unwrap();
+            self.destroy(entry)?;
+        }
+        for entry in std::mem::take(&mut self.retiring) {
+            if self.fullscreen_held(entry.toast.output, entry.toast.urgency) {
+                self.destroy(entry)?;
+            } else {
+                self.retiring.push(entry);
+            }
+        }
+        self.hide_fullscreen_recovery()?;
+        if let Some(capacity) = &self.capacity {
+            if self.fullscreen_held(capacity.output, Urgency::Normal) {
+                self.close_capacity()?;
+            }
+        }
+        Ok(())
+    }
+
     fn find(&self, window: Window) -> Option<&WindowView> {
         self.windows.values().find(|entry| entry.window == window)
     }
@@ -886,7 +947,7 @@ impl Display {
     fn animate(&mut self) -> Result<()> {
         let at = now();
         if self.capacity.as_ref().is_some_and(|c| c.until <= at) {
-            self.close_capacity();
+            self.close_capacity()?;
         }
         let mut windows = std::mem::take(&mut self.windows);
         for entry in windows.values_mut() {
@@ -1370,7 +1431,7 @@ impl Display {
                     if e.detail == 1
                         && self.capacity.as_ref().is_some_and(|c| c.window == e.event) =>
                 {
-                    self.close_capacity();
+                    self.close_capacity()?;
                     if let Some(reply) = input.reserve(true) {
                         reply.send(Input::Interaction(grelot_core::Event::OpenPending {
                             request: 0,

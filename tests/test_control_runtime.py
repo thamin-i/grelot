@@ -131,7 +131,10 @@ def test_m07_control_discovery_and_status(tmp_path):
                                    CONTROL+".Error.UnknownOutput")
                             denied(await exchange(first,"CloseNotification","u",[id]),ERR+"AccessDenied")
                             denied(await control(first,"PurgePending","b",False),CONTROL+".Error.ConfirmationRequired")
-                            denied(await control(first,"Lock"),ERR+"NotSupported")
+                            hold, = result(await control(first, "Lock"))
+                            assert result(await control(first, "CheckHold", "s", hold)) == ["active"]
+                            assert result(await control(first, "Unlock", "s", hold)) == []
+                            await let_status(first, lambda s: s["visible_count"] == 1)
                             assert (await ctl("dismiss","--id","0",env=env))[0]==2
                             assert result(await control(first,"Dismiss","a{sv}",target(id)))==[]
                             assert result(await control(first,"DismissAll","a{sv}",{}))==[0]
@@ -416,12 +419,17 @@ keyboard.exit=["Escape"]
                     key("a")  # Reverse Tab from Body to Link enters the prompt.
                     wait_for(lambda:rectangle(toast)[3]>before)
                     assert not opened.exists()
+                    def buttons():
+                        height = rectangle(toast)[3]
+                        return x11.pixels(toast, 20, height - 46, 360, 28)
+                    highlighted = wait_for(buttons)
                     key("f")
-                    await asyncio.sleep(.08)
+                    wait_for(lambda: (current := buttons()) and current != highlighted)
                     key("a") # Copy, without invoking the handler.
                     assert x11.clipboard()=="https://example.test/fixture"
+                    highlighted = wait_for(buttons)
                     key("f")
-                    await asyncio.sleep(.08)
+                    wait_for(lambda: (current := buttons()) and current != highlighted)
                     key("a") # Cancel.
                     await asyncio.sleep(.08)
                     assert not opened.exists() and len(seen)==4
@@ -538,6 +546,7 @@ def test_m07_failed_uid_query_denies_state_and_mutation(tmp_path):
                     ("GetStatus","",()),("Dismiss","a{sv}",(target(id),)),
                     ("Focus","a{sv}",(target(id),)),("OpenPending","",()),
                     ("PurgePending","b",(True,)),
+                    ("Lock","",()),("CheckHold","s",("uid-fixture",)),("Unlock","s",("uid-fixture",)),
                 ):
                     denied(await control(second,method,signature,*args),ERR+"AccessDenied")
                 assert not seen and not named("Grelot keyboard") and not named("Grelot Pending")

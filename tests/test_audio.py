@@ -35,7 +35,7 @@ def audio_server(backend, monkeypatch, tmp_path):
         assert ("PipeWire" in info) == (backend == "pipewire")
         tool("pactl", "load-module", "module-null-sink", "sink_name=m01")
         wait_for(lambda: "m01" in tool("pactl", "list", "short", "sinks"))
-        yield
+        yield children[0]
     finally:
         for child in reversed(children):
             stop(child)

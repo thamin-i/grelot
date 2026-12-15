@@ -1,4 +1,5 @@
 use super::geometry::{Desktop, Monitor, Rect, struts};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
 use x11rb::{
     protocol::{
         randr::{self, ConnectionExt as _},
@@ -19,6 +20,13 @@ pub(super) struct Discovery {
     dock: Atom,
     partial: Atom,
     strut: Atom,
+    state: Atom,
+    fullscreen: Atom,
+    hidden: Atom,
+    wm_pid: Atom,
+    notification: Atom,
+    i3_socket: Atom,
+    i3_env: Option<PathBuf>,
     version: Option<(u32, u32)>,
 }
 impl Discovery {
@@ -59,6 +67,15 @@ impl Discovery {
             dock: atom(b"_NET_WM_WINDOW_TYPE_DOCK")?,
             partial: atom(b"_NET_WM_STRUT_PARTIAL")?,
             strut: atom(b"_NET_WM_STRUT")?,
+            state: atom(b"_NET_WM_STATE")?,
+            fullscreen: atom(b"_NET_WM_STATE_FULLSCREEN")?,
+            hidden: atom(b"_NET_WM_STATE_HIDDEN")?,
+            wm_pid: atom(b"_NET_WM_PID")?,
+            notification: atom(b"_NET_WM_WINDOW_TYPE_NOTIFICATION")?,
+            i3_socket: atom(b"I3_SOCKET_PATH")?,
+            i3_env: std::env::var_os("I3SOCK")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute()),
             version,
         })
     }
@@ -235,15 +252,41 @@ impl Discovery {
             desktop.monitors = monitors;
         }
         desktop.normalize();
+        desktop.i3_socket = x
+            .get_property(false, self.root, self.i3_socket, AtomEnum::ANY, 0, 256)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .filter(|reply| reply.format == 8 && reply.bytes_after == 0)
+            .and_then(|reply| {
+                let mut path = reply.value;
+                if path.last() == Some(&0) {
+                    path.pop();
+                }
+                (!path.contains(&0)).then(|| PathBuf::from(OsString::from_vec(path)))
+            })
+            .filter(|path| path.is_absolute())
+            .or_else(|| self.i3_env.clone());
         let candidates = x.query_tree(self.root)?.reply()?.children;
         let mut windows = Self::property(x, self.root, self.list, AtomEnum::WINDOW, 1024);
         windows.extend(candidates);
         windows.sort_unstable();
         windows.dedup();
         for window in windows.into_iter().take(1024) {
-            if !Self::property(x, window, self.kind, AtomEnum::ATOM, 16).contains(&self.dock) {
+            let types = Self::property(x, window, self.kind, AtomEnum::ATOM, 16);
+            let own = Self::property(x, window, self.wm_pid, AtomEnum::CARDINAL, 1).first()
+                == Some(&std::process::id());
+            if own {
+                desktop.own_windows.insert(window);
                 continue;
             }
+            if types.contains(&self.notification) {
+                continue;
+            }
+            let _ = x.change_window_attributes(
+                window,
+                &ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+            );
             if x.get_window_attributes(window)
                 .ok()
                 .and_then(|c| c.reply().ok())
@@ -251,14 +294,26 @@ impl Discovery {
             {
                 continue;
             }
+            if !types.contains(&self.dock) {
+                let state = Self::property(x, window, self.state, AtomEnum::ATOM, 64);
+                // i3 keeps one workspace viewable per output, even when
+                // another of those workspaces is _NET_CURRENT_DESKTOP.
+                if state.contains(&self.fullscreen) && !state.contains(&self.hidden) {
+                    if let Some(rect) = self.window_rect(x, window) {
+                        desktop.fullscreen.extend(
+                            desktop
+                                .monitors
+                                .iter()
+                                .filter(|m| m.rect.overlap(rect).is_some())
+                                .map(|m| m.id),
+                        );
+                    }
+                }
+                continue;
+            }
             let Some(geometry) = self.window_rect(x, window) else {
                 continue;
             };
-            let _ = x.change_window_attributes(
-                window,
-                &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
-            );
             let partial = Self::property(x, window, self.partial, AtomEnum::CARDINAL, 12);
             let mut reserved = struts(&partial, root);
             if partial.len() != 12 || reserved.is_empty() {

@@ -19,7 +19,7 @@ use std::{
     io,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -131,8 +131,17 @@ struct SinkState {
     index: u32,
 }
 
+type Finished = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct GlobalStop {
+    exited: Option<bool>,
+    waiting: Option<Finished>,
+}
+
 #[derive(Default)]
 struct Shared {
+    global: Mutex<GlobalStop>,
     gain: AtomicU64,
     ready: AtomicBool,
     session: AtomicU64,
@@ -153,7 +162,14 @@ impl Audio {
         let next = shared.clone();
         let worker = thread::Builder::new()
             .name("grelot-audio".into())
-            .spawn(move || run(&next, &rx, &log))?;
+            .spawn(move || {
+                let confirmed = run(&next, &rx, &log);
+                let mut global = next.global.lock().unwrap();
+                global.exited = Some(confirmed);
+                if let Some(done) = global.waiting.take().filter(|_| confirmed) {
+                    done();
+                }
+            })?;
         let audio = Self {
             tx,
             shared,
@@ -204,6 +220,20 @@ impl Audio {
             .ok()?;
         Some(ticket)
     }
+    pub fn suppress(&self, done: impl FnOnce() + Send + 'static) {
+        let mut global = self.shared.global.lock().unwrap();
+        if let Some(confirmed) = global.exited {
+            drop(global);
+            if confirmed {
+                done();
+            }
+        } else {
+            // A newer lock supersedes an unprocessed global generation. Its
+            // fence still covers every stream and has dedicated capacity.
+            global.waiting = Some(Box::new(done));
+        }
+    }
+
     pub fn stop(&self, scope: Scope, done: impl FnOnce() + Send + 'static) -> bool {
         self.tx
             .try_send(Command::Stop(scope, Box::new(done)))
@@ -553,11 +583,11 @@ impl Drop for Server {
     }
 }
 
-type Fence = (Scope, Box<dyn FnOnce() + Send>);
-fn run(shared: &Shared, rx: &Receiver<Command>, log: &Sink) {
+type Fence = (Scope, Finished);
+fn run(shared: &Shared, rx: &Receiver<Command>, log: &Sink) -> bool {
     let Some(mut ml) = Mainloop::new() else {
         log.report(Event::Failure(Fault::Audio));
-        return;
+        return true;
     };
     let preferred = std::env::var("PULSE_SINK")
         .ok()
@@ -567,6 +597,7 @@ fn run(shared: &Shared, rx: &Receiver<Command>, log: &Sink) {
     let mut active = BTreeMap::<Id, Playing>::new();
     let mut pending = BTreeMap::<Id, Clip>::new();
     let mut fences = Vec::<Fence>::new();
+    let mut suppression: Option<Finished> = None;
     'worker: while !shared.shutdown.load(Ordering::Acquire) {
         if server.is_none() && Instant::now() >= reconnect {
             server = Server::connect(&ml);
@@ -602,12 +633,20 @@ fn run(shared: &Shared, rx: &Receiver<Command>, log: &Sink) {
         } else if available {
             shared.ready.store(true, Ordering::Release);
         }
+        if let Some(done) = shared.global.lock().unwrap().waiting.take() {
+            for playing in active.values() {
+                playing.clip.ticket.cancel();
+            }
+            pending.clear();
+            suppression = Some(done);
+        }
         while let Ok(command) = rx.try_recv() {
             match command {
                 Command::Play(clip) => {
                     if available
                         && clip.session == shared.session.load(Ordering::Acquire)
                         && !clip.ticket.cancelled()
+                        && suppression.is_none()
                         && !fences.iter().any(|(scope, _)| scope.matches(clip.output))
                     {
                         let id = clip.revision.id;
@@ -656,9 +695,21 @@ fn run(shared: &Shared, rx: &Receiver<Command>, log: &Sink) {
                 done();
             }
         }
+        if active.is_empty() {
+            if let Some(done) = suppression.take() {
+                done();
+            }
+        }
         thread::sleep(POLL);
     }
     shared.ready.store(false, Ordering::Release);
+    let confirmed = active.is_empty();
+    active.clear();
+    drop(server);
+    if let Some(done) = suppression.filter(|_| confirmed) {
+        done();
+    }
+    confirmed
 }
 
 #[cfg(test)]

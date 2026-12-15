@@ -147,19 +147,24 @@ def test_m05_actions_overflow_resident_and_outside_cancel(tmp_path):
             window,=wait_for(mapped_windows)
             _,_,_,h=rectangle(window)
             y=h-19-14
-            click(window,90,y) # More after A and B
-            await asyncio.sleep(.08)
-            tool("xdotool","mousemove","20","500","click","1")
-            await asyncio.sleep(.1)
-            assert not seen
-            click(window,90,y)
-            await asyncio.sleep(.07)
-            click(window,32,19+28+12)
-            await wait_signals(seen,2)
-            assert [name for name,_,_ in seen]==["ActivationToken","ActionInvoked"]
-            assert seen[0][2][0]==ident and re.search(r"_TIME[1-9][0-9]*$",seen[0][2][1])
-            assert seen[1][2]==[ident,"a"]
-            click(window,30,54) # title/body falls back to default action
+            with X11() as display:
+                def pixels():
+                    return display.pixels(window, 20, 47, 105, 25)
+                normal = wait_for(pixels)
+                click(window, 90, y) # More after A and B
+                wait_for(lambda: pixels() != normal)
+                tool("xdotool", "mousemove", "20", "500", "click", "1")
+                wait_for(lambda: pixels() == normal)
+                assert not seen
+                click(window, 90, y)
+                wait_for(lambda: pixels() != normal)
+                click(window, 32, 54)
+                await wait_signals(seen,2)
+                assert [name for name,_,_ in seen]==["ActivationToken","ActionInvoked"]
+                assert seen[0][2][0]==ident and re.search(r"_TIME[1-9][0-9]*$",seen[0][2][1])
+                assert seen[1][2]==[ident,"a"]
+                wait_for(lambda: pixels() == normal)
+                click(window, 30, 54) # title/body falls back to default action
             await wait_signals(seen,4)
             assert seen[3][2]==[ident,"default"] and not excluded
             assert window in mapped_windows()
@@ -329,7 +334,7 @@ def test_m05_hover_modes_and_stationary_arrival(tmp_path):
 
 
 @contextmanager
-def large_desktop(tmp_path):
+def large_desktop(tmp_path, *, i3_extra=""):
     reader,writer=os.pipe()
     xvfb=sp.Popen(["Xvfb","-displayfd",str(writer),"-noreset","-ac","-screen","0","1920x1080x24"],
                   pass_fds=(writer,),stdout=sp.DEVNULL,stderr=sp.DEVNULL)
@@ -337,7 +342,7 @@ def large_desktop(tmp_path):
     try:
         with os.fdopen(reader) as fd:display=":"+fd.readline().strip()
         profile=tmp_path/"i3-m05.conf"
-        profile.write_text("# i3 config file (v4)\nfocus_follows_mouse no\nfont pango:monospace 9\n")
+        profile.write_text("# i3 config file (v4)\nfocus_follows_mouse no\nfont pango:monospace 9\n" + i3_extra)
         env=os.environ|{"DISPLAY":display}
         wm=sp.Popen(["i3","-c",str(profile)],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         try:
