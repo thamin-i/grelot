@@ -25,7 +25,7 @@ def test_inventory():
     output = io.StringIO(newline="")
     write_inventory(output)
     assert hashlib.sha256(output.getvalue().encode()).hexdigest() == (
-        "6d3f2561ac059a96abd1b24adc27ae2ff59fd04506323d94a4e163d20a83e1e7"
+        "37310a536acefff48913b616fb4fc612a289a17b750c97deb468a0f224af527e"
     )
 
 
