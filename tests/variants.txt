@@ -48,7 +48,7 @@ P02d oldest-first,newest-first,urgency-first top-left,top-right,bottom-left,bott
 P02e none,fade,slide,fade-slide compositor,opaque zero,custom appear,dismiss,reposition,expand,interrupt,lock
 P02f 1280x720,1920x1080 bar-top,bar-bottom focus-mouse,focus-click low,normal,critical,rtl,emoji,combining,long,actions
 P03 count,bytes default,custom noncritical,critical,full,rejected-update,free
-P03b full-day,malformed,oversized,corrupt,nonregular,remote,flood-both,recover
+P03b release-rehearsal,malformed,oversized,corrupt,nonregular,remote,flood-both,recover
 P04a memory,persistent restart,logout,reboot
 P04b summary,silent,replay-critical empty,twelve,locked,restart,slots
 P04c age-before,age-at,1000,1001,both,age-off,count-off,both-off

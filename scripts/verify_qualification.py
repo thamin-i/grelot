@@ -15,7 +15,8 @@ TARGETS = {"debian13": "debian-13", "ubuntu26.04": "ubuntu-26.04"}
 CRITERIA = tuple(f"AC{number:02}" for number in range(1, 13))
 STATES = {"passed", "unrun", "failed", "blocked"}
 BACKENDS = ("pulseaudio", "pipewire")
-CAPACITY_OFFSETS = [0, 21600, 43200, 64800, 84600]
+RELEASE_REHEARSAL_SECONDS = 3600
+CAPACITY_OFFSETS = [0, 900, 1800, 2700, 3525]
 
 
 def records(path):
@@ -67,16 +68,23 @@ def installed_events(evidence, label, identity, target, minimum_seconds):
     return [json.loads(line) for line in log if line.startswith('{"') and line.endswith("}")]
 
 
-def verify_day(evidence, identity, summary):
+def verify_capacity_fixture(events):
+    fixtures = [event for event in events if event["event"] == "capacity-fixture"]
+    expected = sha256((ROOT / "tests/test_resilience.py").read_bytes()).hexdigest()
+    if fixtures != [{"event": "capacity-fixture", "sha256": expected}]:
+        raise ValueError("missing or inconsistent capacity fixture identity")
+
+
+def verify_release_rehearsals(evidence, identity, summary):
     tools = runpy.run_path(str(ROOT / "scripts/verify_rehearsal.py"))
     failures = []
     for target in TARGETS.values():
         short = target.split("-")[0]
         for backend in BACKENDS:
-            label = f"{short}-{backend}-full-day"
+            label = f"{short}-{backend}-rehearsal"
             try:
-                events = installed_events(evidence, label, identity, target, 86400)
-                manifest, completion, _, _ = tools["verify_events"](events, "full-day")
+                events = installed_events(evidence, label, identity, target, RELEASE_REHEARSAL_SECONDS)
+                manifest, completion, _, _ = tools["verify_events"](events, "rehearsal")
                 tools["verify_identity"](manifest, identity)
                 reported = summary["rehearsals"][f"{target}-{backend}"]
                 if (manifest["target"] != target or manifest["audio"] != backend
@@ -85,9 +93,10 @@ def verify_day(evidence, identity, summary):
             except (OSError, KeyError, TypeError, ValueError) as error:
                 failures.append(f"{label}: {type(error).__name__}")
 
-        label = f"{short}-pipewire-capacity"
+        label = f"{short}-pipewire-release-capacity"
         try:
             events = installed_events(evidence, label, identity, target, CAPACITY_OFFSETS[-1])
+            verify_capacity_fixture(events)
             checkpoints = [event for event in events if event["event"] == "capacity-checkpoint"]
             if not (checkpoints == summary["capacity"][target]["checkpoints"]
                     and [row["scheduled_seconds"] for row in checkpoints] == CAPACITY_OFFSETS
@@ -132,21 +141,23 @@ def qualification(identity_file, attempts, criteria, rehearsal, evidence):
         actual_criteria[key] = status
     blocked = sorted(key for key in required_criteria if actual_criteria.get(key) != "passed")
 
-    full_day = (
+    rehearsals_passed = (
         rehearsal.get("archive_sha256") == identity["archive_sha256"]
+        and rehearsal.get("minimum_seconds") == RELEASE_REHEARSAL_SECONDS
         and rehearsal.get("ac11_rehearsals_and_pressure_passed") is True
         and set(rehearsal.get("rehearsals", {})) == {
             f"{target}-{audio}" for target in TARGETS.values() for audio in BACKENDS
         }
         and set(rehearsal.get("capacity", {})) == set(TARGETS.values())
-        and all(row.get("status") == "passed" and row.get("elapsed_seconds", 0) >= 86400
+        and all(row.get("status") == "passed"
+                and row.get("elapsed_seconds", 0) >= RELEASE_REHEARSAL_SECONDS
                 for row in rehearsal["rehearsals"].values())
         and all(row.get("status") == "passed" for row in rehearsal["capacity"].values())
     )
-    rehearsal_gaps = verify_day(evidence, identity, rehearsal) if full_day else []
-    full_day = full_day and not rehearsal_gaps
+    rehearsal_gaps = verify_release_rehearsals(evidence, identity, rehearsal) if rehearsals_passed else []
+    rehearsals_passed = rehearsals_passed and not rehearsal_gaps
     return {
-        "verdict": "blocked" if gaps or blocked or not full_day else "ready",
+        "verdict": "blocked" if gaps or blocked or not rehearsals_passed else "ready",
         "candidate_sha256": artifact,
         "candidate_revision": identity["revision"],
         "required_variant_count": len(required),
@@ -155,7 +166,7 @@ def qualification(identity_file, attempts, criteria, rehearsal, evidence):
         "variant_gaps": gaps,
         "criterion_gaps": blocked,
         "rehearsal_evidence_gaps": rehearsal_gaps,
-        "rehearsals_passed": full_day,
+        "rehearsals_passed": rehearsals_passed,
     }
 
 

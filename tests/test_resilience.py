@@ -305,7 +305,12 @@ def test_m11_count_ceiling_and_reserve(tmp_path, persistent):
             assert rejected.error_name == ERR + "LimitsExceeded"
             critical = [await send(bus, "Critical count fixture", timeout=0,
                 hints={"urgency": Variant("y", 2)}) for _ in range(10)]
-            _, at_capacity = await let_status(bus, lambda status: status["pending_count"] == 1000)
+            _, at_capacity = await let_status(
+                bus,
+                lambda status: status["pending_count"] == 1000
+                and status["visible_count"] == 1
+                and status["waiting_count"] == 999,
+            )
             refused = await exchange(observer, "Notify", "susssasa{sv}i", ["Fixture", 0, "", "Beyond total", "", [],
                 {"urgency": Variant("y", 2)}, 0])
             assert refused.error_name == ERR + "LimitsExceeded"
@@ -313,6 +318,13 @@ def test_m11_count_ceiling_and_reserve(tmp_path, persistent):
             await close(bus, ordinary[0])
             await wait_signals(seen, 1)
             assert seen[0][2] == [ordinary[0], 3]
+            if persistent:
+                # The flood can fill the asynchronous save queue. A confirmed
+                # purge establishes an ordered cutoff before measuring recovery.
+                deleted, = result(await control(observer, "PurgePending", "b", True))
+                assert 0 <= deleted <= 999 and rows(path) == []
+                assert (await snapshot(observer))[1]["pending_count"] == 999
+                assert len(seen) == 1
             valid = await send(bus, "Capacity recovered", timeout=0)
             assert valid not in ordinary + critical
             await let_status(bus, lambda status: status["pending_count"] == 1000)

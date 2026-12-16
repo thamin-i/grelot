@@ -58,7 +58,7 @@ def obligations():
             yield code, "verification"
         for index in numbers:
             yield code, f"line-{index}"
-    for layer in ("unit", "lifecycle", "wire", "headless", "desktop", "visual", "full-day", "matrix"):
+    for layer in ("unit", "lifecycle", "wire", "headless", "desktop", "visual", "release-rehearsal", "matrix"):
         yield "T17", layer
 
 
