@@ -189,6 +189,11 @@ class Rehearsal:
             assert len(children) <= 2
             for child in children:
                 with suppress(FileNotFoundError, ProcessLookupError):
+                    # A child still has the daemon's address space between
+                    # fork and exec. Read argv before sampling the decoder.
+                    cmdline = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
+                    if cmdline[1:] != [b"--decode-media-v1", b""]:
+                        continue
                     vm = read_status(child).get("VmPeak")
                     if vm is not None:
                         self.bounds["decoder_vm_peak_kib"] = max(self.bounds["decoder_vm_peak_kib"], vm)
