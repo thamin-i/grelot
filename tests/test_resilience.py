@@ -30,6 +30,22 @@ async def close(bus, ident):
     assert result(await exchange(bus, "CloseNotification", "u", [ident])) == []
 
 
+def test_large_unbroken_body_can_present_and_shut_down(tmp_path):
+    async def run():
+        env = environment(tmp_path, MEMORY + 'animation.enabled=false\n')
+        async with clients() as (bus,):
+            async with daemon(env, bus) as (process, unique):
+                seen = listen(bus, unique)
+                ident = await send(bus, "Long body", "A" * 720_000)
+                wait_for(mapped_windows, seconds=5)
+                await close(bus, ident)
+                await wait_signals(seen, 1)
+                assert seen[0][2] == [ident, 3]
+            assert process.returncode == 0
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("backend", ["pulseaudio", "pipewire"])
 def test_m11_lost_acquisition_reply_waits_for_real_audio_ack(tmp_path, monkeypatch, backend):
     async def run():

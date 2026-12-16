@@ -1,3 +1,10 @@
+grelot (1.0.0~rc.2-1) unstable; urgency=medium
+
+  * Name the dismiss control in the keyboard interaction panel.
+  * Bound text layout work for very long unbroken text to keep shutdown responsive.
+
+ -- Thamin <github@thamin.ovh>  Wed, 16 Dec 2026 14:17:00 +0100
+
 grelot (1.0.0~rc.1-1) unstable; urgency=medium
 
   * Package the first V1 release candidate for amd64.

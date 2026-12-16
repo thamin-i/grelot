@@ -1,11 +1,11 @@
 # Install, upgrade and switch notification providers
 
-Grelot 1.0 release candidate 1 targets amd64 builds of Debian 13 and
+Grelot 1.0 release candidate 2 targets amd64 builds of Debian 13 and
 Ubuntu 26.04 LTS. Select both packages from the same distribution directory.
 The CLI alone can send standard notifications and check configuration.
 
 ```sh
-sudo apt install ./grelotctl_1.0.0~rc.1-1_amd64.deb ./grelot_1.0.0~rc.1-1_amd64.deb
+sudo apt install ./grelotctl_1.0.0~rc.2-1_amd64.deb ./grelot_1.0.0~rc.2-1_amd64.deb
 grelot --version
 grelotctl --version
 ```

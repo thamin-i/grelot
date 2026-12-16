@@ -26,10 +26,8 @@ from test_media import colors, streams, synth_wav
 BIN = Path("/usr/bin")
 CONTROL = "io.github.thamin_i.Grelot.Control1"
 CONTROL_PATH = "/io/github/thamin_i/Grelot/Control1"
-PACKAGE_VERSION = "1.0.0~rc.1-1"
-OLDER_PACKAGE_VERSION = "1.0.0~rc.0-1"
-UPSTREAM = "1.0.0-rc.1"
-OLDER_UPSTREAM = "1.0.0-rc.0"
+PACKAGE_VERSION = "1.0.0~rc.2-1"
+UPSTREAM = "1.0.0-rc.2"
 DAEMON_EXAMPLES = Path("/usr/share/doc/grelot/examples")
 ROOT = Path(os.environ["HOME"])
 
@@ -189,7 +187,14 @@ async def xdg(bus, base):
 
 
 async def switch_and_upgrade(bus, other, pkg_root, base):
-    older = packages(pkg_root, OLDER_PACKAGE_VERSION)
+    prior_version, = {
+        version
+        for path in pkg_root.glob("grelot_*_amd64.deb")
+        if (version := run("dpkg-deb", "-f", path, "Version").stdout.decode().strip()) != PACKAGE_VERSION
+    }
+    run("dpkg", "--compare-versions", prior_version, "lt", PACKAGE_VERSION)
+    prior_upstream = prior_version.rsplit("-", 1)[0].replace("~", "-")
+    older = packages(pkg_root, prior_version)
     candidate = packages(pkg_root, PACKAGE_VERSION)
     former = Prior()
     other.export(wire.PATH, former)
@@ -232,7 +237,7 @@ async def switch_and_upgrade(bus, other, pkg_root, base):
     image.save(picture)
     tone = synth_wav(base / "tone.wav", 48000, 4, channels=2)
     async with daemon(bus, env) as old:
-        await server(bus, OLDER_UPSTREAM)
+        await server(bus, prior_upstream)
         wire.new_id(await wire.notify(bus, "Before confirmed purge"))
         await committed(stored, lambda records: len(records) == 1)
         assert (await control(bus, "PurgePending", "b", [True])).body == [1]
@@ -247,7 +252,7 @@ async def switch_and_upgrade(bus, other, pkg_root, base):
         assert (await cli("status", "--json", env=env))[0] == 0
         assert run(BIN / "grelotctl", "--version").stdout.decode().strip() == f"grelotctl {UPSTREAM}"
         assert run(BIN / "grelot", "--version").stdout.decode().strip() == f"grelot {UPSTREAM}"
-        await server(bus, OLDER_UPSTREAM)
+        await server(bus, prior_upstream)
         assert (BIN / "grelot").stat().st_ino != original.st_ino
         matching_children = set()
 
@@ -289,7 +294,7 @@ async def switch_and_upgrade(bus, other, pkg_root, base):
     dpkg("-i", *older)
     assert (await cli("config", "validate", env=env))[0] == 0
     async with daemon(bus, env):
-        await server(bus, OLDER_UPSTREAM)
+        await server(bus, prior_upstream)
         assert [row[2] for row in rows(stored)] == ["Eligible survivor"]
     test_log("AC10", purge_retained=True, compatible_survivor=True)
     dpkg("-i", *candidate)

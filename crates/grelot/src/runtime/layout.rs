@@ -10,6 +10,8 @@ use std::ops::Range;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const MAX_WORD_WRAP_BYTES: usize = 4 * 1024;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Target {
     Body,
@@ -155,7 +157,19 @@ fn label(
     l.set_text(text);
     if width > 0 {
         l.set_width(width * pango::SCALE);
-        l.set_wrap(pango::WrapMode::WordChar);
+        // WordChar can repeatedly search the same long run before falling
+        // back to a grapheme break. Keep layout work bounded without changing
+        // the text or the byte ranges used for links and inline images.
+        let wrap = if text.len() > MAX_WORD_WRAP_BYTES
+            && text
+                .split_whitespace()
+                .any(|word| word.len() > MAX_WORD_WRAP_BYTES)
+        {
+            pango::WrapMode::Char
+        } else {
+            pango::WrapMode::WordChar
+        };
+        l.set_wrap(wrap);
         if let Some(lines) = lines {
             l.set_height(-lines);
             l.set_ellipsize(pango::EllipsizeMode::End);
@@ -782,7 +796,10 @@ impl Prepared {
         self.controls
             .iter()
             .find(|c| &c.target == target)
-            .map(|c| c.label.as_str())
+            .map(|c| match c.target {
+                Target::Dismiss => "Dismiss notification",
+                _ => c.label.as_str(),
+            })
     }
     pub fn scroll_to_link(&self, index: usize) -> Option<i32> {
         let (_, range) = self.flows.iter().find(|(i, _)| *i == index)?;
@@ -1195,6 +1212,23 @@ mod tests {
     fn cairo() -> cairo::Context {
         cairo::Context::new(cairo::ImageSurface::create(cairo::Format::Rgb24, 1, 1).unwrap())
             .unwrap()
+    }
+    #[test]
+    fn dismiss_control_exposes_its_action_name() {
+        let c = cairo();
+        let settings = grelot_config::builtins().settings;
+        let layout = prepare(
+            &c,
+            &settings,
+            &toast("Body"),
+            &Interaction::default(),
+            420,
+            720,
+        );
+        assert_eq!(
+            layout.control_label(&Target::Dismiss),
+            Some("Dismiss notification")
+        );
     }
     #[test]
     fn four_lines_expand_caps_scroll_and_typed_hits() {
