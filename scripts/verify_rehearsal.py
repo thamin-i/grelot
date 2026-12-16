@@ -22,8 +22,24 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def verify_identity(manifest, identity):
+    """Bind the observed executable hashes to an independently inspected candidate."""
+    for key in ("revision", "lock_sha256", "workload_sha256"):
+        require(manifest[key] == identity[key], f"{key} differs from the frozen candidate")
+    expected = identity["targets"][manifest["target"]]
+    require(expected["architecture"] == "amd64", "wrong candidate architecture")
+    require(manifest["daemon_sha256"] == expected["binary_sha256"]["grelot"],
+            "daemon digest differs from the frozen package")
+    require(manifest["control_sha256"] == expected["binary_sha256"]["grelotctl"],
+            "CLI digest differs from the frozen package")
+
+
 def verify(path, mode):
     events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return verify_events(events, mode)
+
+
+def verify_events(events, mode):
     require(len(events) >= 2, "missing manifest and completion records")
     manifest, completion = events[0], events[-1]
     require(manifest["event"] == "manifest" and manifest["mode"] == mode, "wrong manifest or mode")
@@ -89,15 +105,22 @@ def verify(path, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=SCHEDULE, default="rehearsal")
+    parser.add_argument("--identity", type=Path, help="frozen candidate identity with per-target ELF digests")
     parser.add_argument("debian", type=Path)
     parser.add_argument("ubuntu", type=Path)
     args = parser.parse_args()
+    if args.mode == "full-day" and args.identity is None:
+        parser.error("--identity is required for full-day verification")
     try:
         results = [verify(path, args.mode) for path in (args.debian, args.ubuntu)]
         first, second = [record[0] for record in results]
         require([first["target"], second["target"]] == ["debian-13", "ubuntu-26.04"],
                 "expected Debian and Ubuntu runs in that order")
         require(all(first[key] == second[key] for key in COMMON), "build or workload identities differ")
+        if args.identity:
+            identity = json.loads(args.identity.read_text())
+            for manifest in (first, second):
+                verify_identity(manifest, identity)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Invalid rehearsal evidence: {error}", file=sys.stderr)
         return 1

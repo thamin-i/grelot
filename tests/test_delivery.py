@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess as sp
 import time
+import tomllib
 from xml.sax.saxutils import escape
 
 from dbus_next import Message, MessageFlag, MessageType
@@ -274,7 +275,8 @@ def test_m04_text_focus_and_window_reuse(tmp_path):
             caps=await exchange(client,"GetCapabilities")
             assert caps.sender==unique and caps.signature=="as" and set(caps.body[0])=={"actions","action-icons","body","body-markup","body-hyperlinks","body-images","icon-multi","sound","persistence"}
             info=await exchange(client,"GetServerInformation")
-            assert info.signature=="ssss" and info.body==["Grelot","Thamin","0.1.0","1.3"]
+            version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+            assert info.signature == "ssss" and info.body == ["Grelot", "Thamin", version, "1.3"]
             for name in [STANDARD,CONTROL]:
                 path=PATH if name==STANDARD else CONTROL_PATH
                 xml=await exchange(client,"Introspect",destination=name,path=path,
