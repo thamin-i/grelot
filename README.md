@@ -1,35 +1,113 @@
 # ![Grelot](assets/banner.svg)
 
-A notification daemon for i3 on X11, written in Rust. Grelot places passive
-toasts on each output and respects dock reservations. Toasts support images,
-sound, markup, web links, sender actions, expansion and progress. Right-click
-a toast to dismiss it.
+Grelot is a notification daemon for **i3 on X11**, written in Rust.
+It places toasts on each output, respects dock reservations and supports
+images, sound, markup, links, actions, expansion and progress. Right-click a
+toast to dismiss it.
 
-For the amd64 release candidate on Debian 13 or Ubuntu 26.04 LTS, see
-the [installation and rollback guide](support/installation.md).
+## Install
 
-## Run the development build
+Grelot targets **Debian 13** and **Ubuntu 26.04 LTS** on **amd64**. You
+need an X11 session with i3 and a D-Bus session bus. Choose one installation
+path, then [set up Grelot](#set-up-grelot) as your desktop user.
 
-In an X11 session with a session bus, build the daemon and CLI and start Grelot.
+[Prebuilt packages](#prebuilt-packages) · [Build from source](#build-from-source) ·
+[Configuration](#check-your-configuration) · [Troubleshooting](#troubleshooting)
+
+### Prebuilt packages
+
+Check [GitHub Releases](https://github.com/thamin-i/grelot/releases) for
+both `grelotctl` and `grelot` for your distribution. If the pair is
+unavailable, [build from source](#build-from-source).
+
+[Verify both downloads](support/installation.md#install-prebuilt-packages)
+against the release manifest. From their directory, install both files
+together. This example uses **1.0.0-rc.3**. Adjust both filenames if you
+downloaded a different release.
 
 ```sh
-cargo build --locked -p grelot -p grelotctl
-target/debug/grelot
+sudo apt install ./grelotctl_1.0.0~rc.3-1_amd64.deb ./grelot_1.0.0~rc.3-1_amd64.deb
 ```
 
-From another terminal, send a toast with `target/debug/grelotctl send "Hello"`.
-An optional second argument supplies the body. Add `--json` for the
-notification ID in a JSON object.
+### Build from source
 
-Grelot requires both session-bus names to be available. The development
-Control1 name is `io.github.grelot_development.Grelot.Control1`. Set
-`GRELOT_CONTROL_OWNER` at build time to change its owner component.
+Build on the target distribution with Rust 1.85.1 or newer. The following
+commands build and install both packages from a fresh checkout.
 
-For optional activation, use the standard D-Bus service template under
-`support/dbus/`. Substitute a correctly quoted absolute path to the
-daemon for `@GRELOT_EXEC@` and install the rendered
-`org.freedesktop.Notifications.service` in the session bus's service directory.
-The bus must have the X11 session's display and authorization environment.
+```sh
+sudo apt update
+sudo apt install git ca-certificates build-essential debhelper dpkg-dev fakeroot \
+  pkg-config python3 rustc cargo libgtk-4-dev libpulse-dev libsqlite3-dev libseccomp-dev
+```
+
+Then clone the repository and build as your regular user. The last step
+uses APT to install the new packages.
+
+```sh
+git clone https://github.com/thamin-i/grelot.git && cd grelot &&
+(
+  set -e
+  mkdir -p .local
+  dist=$(mktemp -d "$PWD/.local/packages.XXXXXXXX")
+  cargo vendor --locked --versioned-dirs "$dist/vendor" >/dev/null
+  archive=$(scripts/source-release "$dist/vendor" "$dist")
+  scripts/package "$dist/$archive" "$dist"
+  version=$(dpkg-parsechangelog --show-field Version)
+  sudo apt install "$dist/grelotctl_${version}_amd64.deb" "$dist/grelot_${version}_amd64.deb"
+)
+```
+
+The build uses the checked-out version and leaves the packages under
+`.local/packages.*`. See the [installation guide](support/installation.md#build-from-source)
+for build checks and offline packaging.
+
+## Set up Grelot
+
+Use **one** startup method. The steps below use i3. For on-demand startup,
+follow [D-Bus activation](support/installation.md#optional-d-bus-activation)
+after step 2.
+
+1. Run `grelot --version` and `grelotctl --version`. Both should report the
+   same version.
+2. [Check for another notification provider](support/installation.md#check-for-another-provider).
+   If Dunst or another provider is active, save its startup configuration,
+   disable its autostart and stop it before starting Grelot.
+3. Add this line to your i3 configuration, usually `~/.config/i3/config`.
+
+   ```i3
+   exec --no-startup-id /usr/bin/grelot
+   ```
+
+4. Log in again or run `i3-msg 'exec --no-startup-id /usr/bin/grelot'` once
+   in your current i3 session. Check the daemon and send a notification.
+
+   ```sh
+   grelotctl status
+   grelotctl send "Grelot ready" "Right-click to dismiss."
+   ```
+
+You should see a status snapshot, a notification ID and a toast.
+
+Grelot works with the built-in defaults. To customize them,
+[create your first configuration file](support/installation.md#create-your-configuration)
+from the installed sample. The usual path is `~/.config/grelot/config.toml`.
+After editing, run `grelotctl config validate && grelotctl reload`.
+The [example i3 bindings](support/i3/grelot.conf) provide optional shortcuts.
+
+## Troubleshooting
+
+- **Grelot exits immediately.** Run `/usr/bin/grelot` in a terminal inside
+  i3 to see the diagnostic. Check for a second notification daemon.
+- **A notification ID appears but no toast is visible.** Run
+  `grelotctl status` to confirm Grelot is serving the session. Leave
+  fullscreen and check `grelotctl pending`.
+- **Configuration validation fails.** Check the path in the diagnostic.
+  `grelotctl config validate` requires a file even when the daemon can use
+  built-in defaults.
+
+See [troubleshooting](support/installation.md#troubleshooting) for build,
+display and D-Bus errors, or [upgrade and rollback](support/installation.md#upgrade-and-rollback)
+to restore a previous version or provider.
 
 ## Interact with notifications
 
@@ -43,7 +121,7 @@ The bus must have the X11 session's display and authorization environment.
 - Set an application tag and progress on send with `--tag` and `--progress`
   (0–100). Pass `--replaces-id` to update a known live ID.
 
-The example bindings in `support/i3/grelot.conf` are opt-in.
+Add `--json` to `grelotctl send` to receive the notification ID as JSON.
 
 ## Save Pending across restarts
 
@@ -66,11 +144,11 @@ secure deletion cannot erase copies in backups or guarantee physical erasure.
 
 ## Locking and fullscreen
 
-Fullscreen handling follows each toast`s output. Set `behavior.fullscreen` to
+Fullscreen handling follows each toast’s output. Set `behavior.fullscreen` to
 `critical-only` (default), `show`, or `suppress`. Grelot uses visible X11
-fullscreen windows and also observes i3`s read-only IPC when available.
-An X11-only session may miss fullscreen split containers. Fullscreen handling offers best-effort notification suppression during
-screen sharing.
+fullscreen windows and also observes i3’s read-only IPC when available.
+Without i3 IPC, Grelot may miss fullscreen split containers. Fullscreen
+suppression during screen sharing is best effort.
 
 When available, systemd-logind supplies automatic lock state for the matching
 X11 session. Authorized `grelotctl lock` returns an opaque hold ID once
@@ -84,8 +162,10 @@ PyGObject. It generates an ID privately, requests `LockWithId`, and checks
 uncertain outcomes using `CheckHold` on the original verified daemon. It
 runs `i3lock --nofork` even when notification suppression cannot be confirmed.
 It releases its hold only after successful foreground locker exit. Keep the
-example`s standard error available for reports. If you built Grelot with a
-custom `GRELOT_CONTROL_OWNER`, supply the same owner to the example.
+example’s standard error available for reports. If you built Grelot with a
+custom `GRELOT_CONTROL_OWNER`, supply the same owner to the example. For a
+package installation, use `/usr/share/doc/grelot/examples/grelot-lock.py`
+so the control name matches.
 
 Grelot controls only its notification surfaces and audio. i3lock secures the
 session. See the [i3lock manual](https://manpages.debian.org/trixie/i3lock/i3lock.1.en.html)
@@ -116,7 +196,32 @@ appearance and limits apply immediately. Changes to `pending.recovery`
 apply at the next startup. A change to `behavior.icon_mode` appears in
 `grelotctl status --json` until you restart or revert it.
 
-## Build and test
+## Development
+
+### Run from the checkout
+
+With the [build dependencies](support/installation.md#build-from-source)
+installed, run the following in an X11 session with both service names free.
+
+```sh
+cargo build --locked -p grelot -p grelotctl
+target/debug/grelot
+```
+
+From a second terminal in the checkout, run `target/debug/grelotctl status`
+and `target/debug/grelotctl send "Hello"`. Use the CLI from the same build.
+By default, the development control name is
+`io.github.grelot_development.Grelot.Control1`. Packages use
+`io.github.thamin_i.Grelot.Control1`. To override the owner component, set
+`GRELOT_CONTROL_OWNER` when building both binaries.
+
+For optional activation of a development build, replace `@GRELOT_EXEC@`
+in the [service template](support/dbus/org.freedesktop.Notifications.service.in)
+with the correctly quoted absolute path to the daemon. Follow the
+[activation instructions](support/installation.md#optional-d-bus-activation)
+using your rendered file in place of the packaged example.
+
+### Build and test
 
 Start Docker with Linux containers. Run the following from the project root
 to prepare Ubuntu 26.04 LTS and Debian 13 and validate both environments.
