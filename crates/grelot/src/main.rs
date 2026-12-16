@@ -2,7 +2,7 @@ use grelot::diagnostics;
 #[path = "../../../support/streams.rs"]
 mod streams;
 use diagnostics::{Event, Writer};
-use std::process::ExitCode;
+use std::{io::Write, process::ExitCode};
 
 fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--decode-media-v1")) {
@@ -14,9 +14,14 @@ fn main() -> ExitCode {
         };
     }
     // SAFETY: this is the first operation. No worker or native library is active.
-    let Ok((_, stderr)) = (unsafe { streams::isolate() }) else {
+    let Ok((mut stdout, stderr)) = (unsafe { streams::isolate() }) else {
         return ExitCode::FAILURE;
     };
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        return ExitCode::from(u8::from(
+            writeln!(stdout, "grelot {}", env!("CARGO_PKG_VERSION")).is_err(),
+        ));
+    }
     let writer = Writer::start(stderr, false);
     let panic_sink = writer.sink.clone();
     std::panic::set_hook(Box::new(move |_| panic_sink.report(Event::Panic)));

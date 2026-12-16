@@ -33,6 +33,7 @@ pub enum Media {
     Sound(Pcm),
 }
 const TAG: [u8; 4] = *b"GRL1";
+pub(super) const READY: [u8; 8] = *b"GRL1RDY0";
 
 pub fn canvas(w: u32, h: u32) -> Result<()> {
     if w == 0 || h == 0 || w > AXIS || h > AXIS || u64::from(w) * u64::from(h) > PIXELS {

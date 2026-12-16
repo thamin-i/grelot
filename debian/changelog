@@ -1,0 +1,7 @@
+grelot (1.0.0~rc.1-1) unstable; urgency=medium
+
+  * Package the first V1 release candidate for amd64.
+  * Keep the daemon and CLI separately installable with exact daemon pairing.
+  * Preserve decoder identity when packages replace a running executable.
+
+ -- Thamin <github@thamin.ovh>  Wed, 16 Dec 2026 10:00:00 +0100

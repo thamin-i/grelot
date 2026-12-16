@@ -3,7 +3,7 @@ mod send;
 #[path = "../../../support/streams.rs"]
 mod streams;
 use grelotctl::{Category, Failure, Success, guarded};
-use std::process::ExitCode;
+use std::{io::Write, process::ExitCode};
 
 fn main() -> ExitCode {
     // SAFETY: first operation in the process, before any worker or bus setup.
@@ -11,6 +11,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args == ["--version"] {
+        return ExitCode::from(u8::from(
+            writeln!(out, "grelotctl {}", env!("CARGO_PKG_VERSION")).is_err(),
+        ));
+    }
     let n = args.len();
     args.retain(|a| a != "--json");
     let json = n != args.len();

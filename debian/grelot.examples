@@ -1,0 +1,4 @@
+tests/fixtures/defaults.toml
+support/i3/grelot.conf
+debian/examples/grelot-lock.py
+debian/examples/org.freedesktop.Notifications.service

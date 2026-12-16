@@ -1,0 +1,30 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Grelot
+Source: https://github.com/thamin-i/grelot
+
+Files: *
+Copyright: Thamin <github@thamin.ovh>
+License: Beerware-42
+
+Files: vendor/*
+Copyright: Respective upstream contributors
+License: Vendor-licenses
+
+License: Vendor-licenses
+ Each vendored crate retains its upstream license and copyright notices.
+ See /usr/share/doc/grelotctl/third-party/README.gz for the license inventory.
+
+License: Beerware-42
+ "THE BEER-WARE LICENSE" (Revision 42):
+ .
+ Thamin <github@thamin.ovh> wrote this software. As long as you retain
+ this notice you can do whatever you want with this stuff. If we meet
+ some day, and you think this stuff is worth it, you can buy me a beer
+ in return.
+ .
+ Thamin
+ .
+ Rust dependency licenses and source locations are indexed in
+ /usr/share/doc/grelotctl/third-party/README.gz. The matching Grelot source
+ archive contains the full upstream Rust sources and license notices.
+ Separately packaged system libraries supply their own copyright files.

@@ -1,0 +1,47 @@
+.TH GRELOTCTL 1 "December 2026" "Grelot" "User Commands"
+.SH NAME
+grelotctl \- send desktop notifications and control Grelot
+.SH SYNOPSIS
+.B grelotctl --version
+.br
+.B grelotctl
+.RB [ --json ]
+.B send
+.I summary
+.RI [ body ]
+.br
+.B grelotctl
+.RB [ --json ]
+.B config validate
+.br
+.B grelotctl
+.RB [ --json ]
+.I command
+.SH DESCRIPTION
+.B send
+uses the current Desktop Notifications service.
+.B config validate
+checks the Grelot configuration without a display or session bus.
+The control commands use an already running Grelot daemon.
+.SH COMMANDS
+.TP
+.BR "status, reload"
+Read status or apply the current settings.
+.TP
+.BR "focus, next, previous, actions, invoke, expand"
+Select and interact with a notification.
+.TP
+.BR "dismiss, dismiss --all"
+Dismiss a target or all visible notifications.
+.TP
+.B pending
+Open the list of outstanding notifications.
+.TP
+.B pending purge --yes
+Delete saved Pending entries after explicit confirmation.
+.TP
+.BR "lock, unlock"
+Acquire a suppression hold, or release one using the private identifier
+read from nonterminal standard input through EOF.
+.SH SEE ALSO
+.BR grelot (1)

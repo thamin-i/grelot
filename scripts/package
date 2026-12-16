@@ -1,0 +1,50 @@
+#!/bin/bash
+# Runs inside a clean Linux build environment with `debhelper` available.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+archive=$(realpath "${1:?expected source archive}")
+output=$(realpath "${2:?expected output directory}")
+fixture=${3:-candidate}
+test "$(dpkg --print-architecture)" = amd64
+directory=$(mktemp -d)
+trap 'rm -rf -- "$directory"' EXIT
+tar -xzf "$archive" -C "$directory"
+cd "$directory"/grelot-*
+rollback_version() {
+    sed -i 's/1\.0\.0-rc\.1/1.0.0-rc.0/g' Cargo.toml Cargo.lock
+    sed -i '1s/1\.0\.0~rc\.1-1/1.0.0~rc.0-1/' debian/changelog
+}
+case "$fixture" in
+    candidate|--with-rollback) ;;
+    --rollback-fixture) rollback_version ;;
+    *) exit 2 ;;
+esac
+. /etc/os-release
+printf '%s %s\n' "$PRETTY_NAME" "$(dpkg --print-architecture)"
+printf 'source tree %s\n' "$(cat SOURCE-TREE)"
+printf 'build profile %s\n' "$fixture"
+rustc -vV
+cargo -V
+dpkg-query -W debhelper libgtk-4-dev libpulse-dev libsqlite3-dev libseccomp-dev
+build_pair() {
+    sha256sum Cargo.lock
+    local version upstream
+    version=$(dpkg-parsechangelog --show-field Version)
+    upstream=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+    dpkg-buildpackage --build=binary --unsigned-changes --unsigned-source "$@"
+    for package in grelot grelotctl; do
+        test "$(target/release/"$package" --version)" = "$package $upstream"
+        file="${package}_${version}_amd64.deb"
+        test ! -e "$output/$file"
+        install -m 0644 "$directory/$file" "$output/$file"
+    done
+    cp "$directory/grelot_${version}_amd64.buildinfo" "$output/"
+}
+build_pair
+if [[ "$fixture" == --with-rollback ]]; then
+    rollback_version
+    # Rebuild the versioned workspace without discarding compiled dependencies.
+    rm -f debian/debhelper-build-stamp
+    printf 'build profile --rollback-fixture\n'
+    build_pair --no-pre-clean
+fi

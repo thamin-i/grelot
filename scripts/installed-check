@@ -1,0 +1,50 @@
+#!/bin/bash
+# Called in a disposable, offline amd64 guest with a package directory.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+export PYTHONDONTWRITEBYTECODE=1
+package_dir=$(realpath "${1:?expected candidate and rollback package directory}")
+check_mode=${2:-upgrade-and-rollback}
+test "$(dpkg --print-architecture)" = amd64
+test "$(id -u)" = 0
+test "${GRELOT_M12_ISOLATED:-}" = 1
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+export HOME="$fixture/home" XDG_RUNTIME_DIR="$fixture/run"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+export GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo XDG_SESSION_TYPE=x11
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path="$fixture/no-system-bus"
+umask 077
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+# Root is only the disposable container's package operator. A fixture user owns
+# the audio server and uses a private Unix socket with a null sink.
+chmod 0755 "$fixture"
+install -d -o probe -g probe -m 0700 "$fixture/audio"
+runuser -u probe -- env HOME="$fixture/audio" XDG_RUNTIME_DIR="$fixture/audio" \
+    XDG_CONFIG_HOME="$fixture/audio" XDG_STATE_HOME="$fixture/audio" XDG_DATA_HOME="$fixture/audio" \
+    pulseaudio -n --exit-idle-time=-1 \
+    --load="module-native-protocol-unix socket=$fixture/audio/server.sock auth-anonymous=1" \
+    --load="module-null-sink sink_name=package_fixture" > "$fixture/audio.log" 2>&1 &
+audio_pid=$!
+trap 'kill "$audio_pid" 2>/dev/null || true; rm -rf -- "$fixture"' EXIT
+export PULSE_SERVER="unix:$fixture/audio/server.sock" PULSE_SINK=package_fixture
+for attempt in $(seq 1 50); do
+    if pactl info >/dev/null 2>&1; then break; fi
+    sleep .1
+done
+if ! pactl info >/dev/null; then
+    cat "$fixture/audio.log" >&2
+    exit 1
+fi
+printf '# i3 config file (v4)\nfont pango:monospace 9\n' > "$fixture/i3.conf"
+dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash -ec '
+    i3 -c "$1" &
+    wm_pid=$!
+    trap '\''kill "$wm_pid" 2>/dev/null || true'\'' EXIT
+    for attempt in $(seq 1 100); do
+        if i3-msg -t get_version >/dev/null 2>&1; then break; fi
+        sleep .05
+    done
+    i3-msg -t get_version
+    python3 -u tests/packaging.py "$2" "$3"
+' grelot-i3 "$fixture/i3.conf" "$package_dir" "$check_mode"

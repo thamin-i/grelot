@@ -178,8 +178,11 @@ def request(data, kind=1, multi=1, w=200, h=100):
 
 
 def decode(data, **options):
-    return sp.run([BIN/"grelot","--decode-media-v1"],env={},input=request(data,**options),
-                  capture_output=True,timeout=5)
+    result = sp.run([BIN/"grelot","--decode-media-v1"], env={}, input=request(data, **options),
+                    capture_output=True, timeout=5)
+    assert result.stdout.startswith(b"GRL1RDY0")
+    result.stdout = result.stdout[8:]
+    return result
 
 
 def image_frames(reply):
@@ -261,6 +264,7 @@ def test_m06_decoder_formats_and_structure_limits(tmp_path):
                     not Path(f"/proc/{child.pid}/fd/{inherited.fileno()}").exists() else None
             vm=wait_for(confined,3)
             assert "Max address space         268435456" in Path(f"/proc/{child.pid}/limits").read_text()
+            assert child.stdout.read(8) == b"GRL1RDY0"
             stdout,stderr=child.communicate(request(gif),timeout=4)
             assert child.returncode==0 and stdout.startswith(b"GRL1") and not stderr
         finally:

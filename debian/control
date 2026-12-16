@@ -1,0 +1,25 @@
+Source: grelot
+Section: x11
+Priority: optional
+Maintainer: Thamin <github@thamin.ovh>
+Build-Depends: debhelper-compat (= 13), cargo, rustc (>= 1.85.1), pkg-config, python3,
+ libgtk-4-dev, libpulse-dev, libsqlite3-dev, libseccomp-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/thamin-i/grelot
+
+Package: grelot
+Architecture: amd64
+Depends: grelotctl (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Recommends: dbus-daemon
+Suggests: i3-wm, i3lock, python3-gi
+Description: X11 notification daemon for i3
+ Grelot displays passive notification toasts and provides a keyboard panel,
+ an optional persistent Pending list, and notification suppression controls.
+
+Package: grelotctl
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: command-line client for desktop notifications and Grelot
+ Send notifications to any compatible session service, validate local Grelot
+ configuration offline and manage a running Grelot daemon.

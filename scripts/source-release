@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Archive a staged Grelot source tree and its reviewed Cargo vendor directory."""
+
+import argparse
+import gzip
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("vendor", type=Path)
+parser.add_argument("output_directory", type=Path)
+args = parser.parse_args()
+root = Path(__file__).resolve().parent.parent
+tree = subprocess.check_output(["git", "write-tree"], cwd=root, text=True).strip()
+vendor = args.vendor.resolve()
+output = args.output_directory.resolve()
+output.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(prefix="grelot-source-") as directory:
+    source = Path(directory) / "source"
+    source.mkdir()
+    with subprocess.Popen(["git", "archive", tree], cwd=root, stdout=subprocess.PIPE) as archive:
+        subprocess.run(["tar", "-xf", "-", "-C", source], stdin=archive.stdout, check=True)
+        if archive.wait():
+            raise SystemExit("could not export the reviewed Git tree")
+    manifest = tomllib.loads((source / "Cargo.toml").read_text())
+    version = manifest["workspace"]["package"]["version"]
+    archive_root = f"grelot-{version}"
+    shutil.copytree(vendor, source / "vendor")
+    config = source / ".cargo"
+    config.mkdir()
+    (config / "config.toml").write_text(
+        '[source.crates-io]\nreplace-with = "vendored-sources"\n\n'
+        '[source.vendored-sources]\ndirectory = "vendor"\n'
+    )
+    (source / "SOURCE-TREE").write_text(tree + "\n")
+    destination = output / f"{archive_root}.tar.gz"
+    with destination.open("xb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as zipped:
+        with tarfile.open(fileobj=zipped, mode="w") as archive:
+            for path in [source, *sorted(source.rglob("*"))]:
+                info = archive.gettarinfo(str(path), str(Path(archive_root) / path.relative_to(source)))
+                info.uid = info.gid = info.mtime = 0
+                info.uname = info.gname = "root"
+                if info.isfile():
+                    with path.open("rb") as stream:
+                        archive.addfile(info, stream)
+                else:
+                    archive.addfile(info)
+print(destination.name)

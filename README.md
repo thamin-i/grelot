@@ -5,6 +5,9 @@ toasts on each output and respects dock reservations. Toasts support images,
 sound, markup, web links, sender actions, expansion and progress. Right-click
 a toast to dismiss it.
 
+For the amd64 release candidate on Debian 13 or Ubuntu 26.04 LTS, see
+the [installation and rollback guide](support/installation.md).
+
 ## Run the development build
 
 In an X11 session with a session bus, build the daemon and CLI and start Grelot.

@@ -139,9 +139,10 @@ async def daemon(env, client):
 
 
 @contextmanager
-def private_bus(tmp, env, activation=False, policy=""):
-    svc=tmp/"services"
-    svc.mkdir()
+def private_bus(tmp, env, activation=False, policy="", *, service_directory=None):
+    svc = service_directory or tmp / "services"
+    svc.mkdir(parents=True, exist_ok=True)
+    tmp.mkdir(parents=True, exist_ok=True)
     if activation:
         config=Path("support/dbus/org.freedesktop.Notifications.service.in").read_text()
         (svc/f"{STANDARD}.service").write_text(config.replace("@GRELOT_EXEC@",str(BIN/"grelot")))

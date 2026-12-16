@@ -1,0 +1,26 @@
+.TH GRELOT 1 "December 2026" "Grelot" "User Commands"
+.SH NAME
+grelot \- desktop notification daemon for i3 on X11
+.SH SYNOPSIS
+.B grelot
+.br
+.B grelot --version
+.SH DESCRIPTION
+Grelot serves Desktop Notifications 1.3 and displays passive toasts in an
+X11 session. Start it as your user after X11 and the session bus are ready.
+The notification and Control1 bus names must both be available.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/grelot/config.toml
+User settings. The default configuration root is
+.IR "$HOME/.config" .
+.TP
+.I $XDG_STATE_HOME/grelot/pending.sqlite3
+Optional saved Pending notifications. The default state root is
+.IR "$HOME/.local/state" .
+.PP
+An unset, empty or relative root uses its default. Pending is memory-only
+until persistence is enabled in the configuration.
+.SH SEE ALSO
+.BR grelotctl (1),
+.I /usr/share/doc/grelot/installation.md.gz

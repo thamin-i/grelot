@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C.UTF-8
+dir=$(realpath "${1:?expected package directory}")
+version=1.0.0~rc.1-1
+for name in grelot grelotctl; do
+    file="$dir/${name}_${version}_amd64.deb"
+    test "$(dpkg-deb -f "$file" Package)" = "$name"
+    test "$(dpkg-deb -f "$file" Architecture)" = amd64
+    test "$(dpkg-deb -f "$file" Version)" = "$version"
+    dpkg-deb --info "$file"
+    dpkg-deb --contents "$file"
+    temp=$(mktemp -d)
+    dpkg-deb --control "$file" "$temp"
+    test -z "$(find "$temp" -type f ! -name control ! -name md5sums -print -quit)"
+    rm -rf "$temp"
+done
+test "$(find "$dir" -maxdepth 1 -name "*_${version}_*.deb" | wc -l)" -eq 2
+daemon="$dir/grelot_${version}_amd64.deb"
+cli="$dir/grelotctl_${version}_amd64.deb"
+daemon_depends=$(dpkg-deb -f "$daemon" Depends)
+cli_depends=$(dpkg-deb -f "$cli" Depends)
+case "$daemon_depends" in
+    "grelotctl (= $version), "*) ;;
+    *) exit 1 ;;
+esac
+case "$cli_depends" in
+    *grelot*|*gtk*|*sqlite*|*libpulse*|*libseccomp*|*cargo*|*rustc*|*python*) exit 1 ;;
+esac
+for name in grelot grelotctl; do
+    file="$dir/${name}_${version}_amd64.deb"
+    inventory=$(dpkg-deb --fsys-tarfile "$file" | tar -tf -)
+    test "$(printf '%s\n' "$inventory" | awk '/^\.\/usr\/bin\/[^/]+$/')" = "./usr/bin/$name"
+    printf '%s\n' "$inventory" | grep -Fxq "./usr/share/man/man1/$name.1.gz"
+    if printf '%s\n' "$inventory" | grep -Eq '^\./(etc/|usr/share/dbus-1/|lib/systemd/|usr/lib/systemd/|home/)'; then
+        exit 1
+    fi
+done
+printf 'AC03 exact pair, independently installable CLI, clean daemon ownership\n'

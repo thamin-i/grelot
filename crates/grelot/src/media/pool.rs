@@ -3,7 +3,7 @@ use super::{
     files::{self, SourceKey},
     linux,
     sources::{Catalog, Choice, Sounds, Source},
-    wire::{ImageSpec, Kind, Media, Request},
+    wire::{ImageSpec, Kind, Media, READY, Request},
 };
 use std::{
     collections::VecDeque,
@@ -70,19 +70,23 @@ pub struct Pool {
 }
 impl Pool {
     pub fn new() -> io::Result<Self> {
-        let exe = Arc::new(std::env::current_exe()?);
         let catalog = Arc::new(Catalog::from_environment());
         let mut pool = Self {
             shared: Arc::new(Shared::default()),
             workers: Vec::new(),
         };
         for _ in 0..CHILDREN {
-            let (shared, catalog, exe) = (pool.shared.clone(), catalog.clone(), exe.clone());
-            pool.workers.push(
-                thread::Builder::new()
-                    .name("grelot-media".into())
-                    .spawn(move || worker(shared, &catalog, &exe))?,
-            );
+            let (shared, catalog) = (pool.shared.clone(), catalog.clone());
+            pool.workers
+                .push(
+                    thread::Builder::new()
+                        .name("grelot-media".into())
+                        .spawn(move || {
+                            // Resolve the running executable in the forked child,
+                            // even after a package replaces the installed path.
+                            worker(shared, &catalog, Path::new("/proc/self/exe"));
+                        })?,
+                );
         }
         Ok(pool)
     }
@@ -316,6 +320,18 @@ fn decode(exe: &Path, kind: Kind, bytes: Vec<u8>, token: &Cancel) -> Result<Medi
         token,
         deadline,
     };
+    let mut output = Timed {
+        pipe: output,
+        token,
+        deadline,
+    };
+    let mut greeting = [0; READY.len()];
+    output
+        .read_exact(&mut greeting)
+        .map_err(|_| status(Failure::Reply))?;
+    if greeting != READY {
+        return Err(Failure::Reply);
+    }
     let header = Request {
         kind,
         bytes: bytes.len() as u32,
@@ -327,11 +343,6 @@ fn decode(exe: &Path, kind: Kind, bytes: Vec<u8>, token: &Cancel) -> Result<Medi
         .map_err(|_| status(Failure::Reply))?;
     drop(input);
     drop(bytes);
-    let mut output = Timed {
-        pipe: output,
-        token,
-        deadline,
-    };
     let media = Media::read(&mut output, kind).map_err(status)?;
     if output.read(&mut [0]).map_err(|_| status(Failure::Reply))? != 0 {
         return Err(Failure::Reply);
@@ -374,7 +385,8 @@ mod tests {
         );
         for (body, expected) in [
             ("kill -KILL $$", Failure::Reply),
-            ("printf 'GRL1short'", Failure::Reply),
+            ("printf 'GRL0RDY0'; cat >/dev/null", Failure::Reply),
+            ("printf 'GRL1RDY0GRL1short'", Failure::Reply),
             ("exec /bin/sleep 8", Failure::Timeout),
         ] {
             fs::write(

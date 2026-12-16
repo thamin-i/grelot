@@ -1,0 +1,28 @@
+#!/usr/bin/make -f
+
+export CARGO_NET_OFFLINE = true
+export CARGO_TARGET_DIR = $(CURDIR)/target
+export GRELOT_CONTROL_OWNER = thamin_i
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --frozen --release -p grelot -p grelotctl
+	python3 scripts/vendor-notices.py vendor debian/third-party
+	install -d debian/examples
+	sed 's|@GRELOT_EXEC@|/usr/bin/grelot|' support/dbus/org.freedesktop.Notifications.service.in > debian/examples/org.freedesktop.Notifications.service
+	sed 's|"grelot_development"|"thamin_i"|' support/i3/grelot-lock.py > debian/examples/grelot-lock.py
+
+override_dh_auto_install:
+	dh_auto_install
+
+override_dh_auto_clean:
+	rm -rf target debian/examples debian/third-party
+
+# Runtime checks install the completed packages in a disposable session.
+override_dh_auto_test:
+
+# The two executable packages are the complete candidate.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

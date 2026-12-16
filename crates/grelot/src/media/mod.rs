@@ -40,6 +40,14 @@ pub fn decoder_child() -> bool {
         return false;
     }
     let input = std::io::stdin().lock();
-    let output = std::io::stdout().lock();
+    use std::io::Write;
+    let mut output = std::io::stdout().lock();
+    if output
+        .write_all(&wire::READY)
+        .and_then(|_| output.flush())
+        .is_err()
+    {
+        return false;
+    }
     codec::serve(input, output).is_ok()
 }
