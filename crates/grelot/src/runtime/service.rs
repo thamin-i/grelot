@@ -463,9 +463,9 @@ fn serve(
     });
     let logind = logind::watch(context, {
         let weak = Rc::downgrade(&state);
-        move |locked| {
+        move |event| {
             if let Some(state) = weak.upgrade() {
-                Service::transition(&state, core::Event::AutomaticLock(locked), None);
+                Service::transition(&state, event, None);
             }
         }
     });

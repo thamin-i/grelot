@@ -20,6 +20,12 @@ Exec=/bin/false %u
 EOF
 printf '[Default Applications]\nx-scheme-handler/http=fixture.desktop;\nx-scheme-handler/https=fixture.desktop;\n' > "$XDG_CONFIG_HOME/mimeapps.list"
 export GRELOT_M01_ISOLATED=1
+if [[ "${1:-}" == --rehearsal ]]; then
+    shift
+    dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
+        python3 -u tests/rehearsal.py "$@"
+    exit
+fi
 timeout 180 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
    python3 -m pytest -p no:cacheprovider -ra -v --junitxml="$CARGO_TARGET_DIR/probes.xml" tests "$@"
 

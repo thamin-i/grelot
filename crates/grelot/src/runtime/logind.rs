@@ -1,10 +1,12 @@
 //! Observe the graphical session; lock requests may suppress early, while
 //! release of a confirmed automatic lock requires a verified LockedHint.
+//! Manager sleep events pause visible-time budgets independently of locking.
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags};
 use glib::{
     MainContext, Variant, VariantTy,
     variant::{ObjectPath, ToVariant},
 };
+use grelot_core::Event;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -32,6 +34,8 @@ struct Observed {
     binding: Option<Key>,
     requests: BTreeMap<Key, bool>,
     locked: bool,
+    sleeping: bool,
+    sleep_epoch: u64,
 }
 impl Observed {
     fn changed(&mut self) {
@@ -43,6 +47,12 @@ impl Observed {
 
     fn set(&mut self, locked: bool) -> Option<bool> {
         (std::mem::replace(&mut self.locked, locked) != locked).then_some(locked)
+    }
+
+    fn sleep(&mut self, sleeping: bool) -> Option<Event> {
+        self.sleep_epoch = self.sleep_epoch.wrapping_add(1);
+        (std::mem::replace(&mut self.sleeping, sleeping) != sleeping)
+            .then_some(Event::Suspend(sleeping))
     }
 
     fn request(&mut self, key: Key, locked: bool) -> Option<bool> {
@@ -75,7 +85,7 @@ impl Drop for Watch {
     }
 }
 
-pub(super) fn watch(context: &MainContext, update: impl Fn(bool) + 'static) -> Option<Watch> {
+pub(super) fn watch(context: &MainContext, update: impl Fn(Event) + 'static) -> Option<Watch> {
     let display = display_number(&std::env::var("DISPLAY").ok()?)?;
     let update = Rc::new(update);
     let initial = Rc::new(Cell::new(false));
@@ -140,7 +150,7 @@ async fn wait(observed: &RefCell<Observed>, epoch: u64, interval: Duration) {
 async fn observe(
     bus: &DBusConnection,
     observed: &Rc<RefCell<Observed>>,
-    update: &Rc<impl Fn(bool) + 'static>,
+    update: &Rc<impl Fn(Event) + 'static>,
     initial: &Cell<bool>,
     uid: u32,
     display: u32,
@@ -154,11 +164,17 @@ async fn observe(
         DBusSignalFlags::NONE,
         {
             let observed = observed.clone();
+            let update = update.clone();
             move |_| {
                 let mut state = observed.borrow_mut();
                 state.binding = None;
                 state.requests.clear();
                 state.changed();
+                let event = state.sleep(false);
+                drop(state);
+                if let Some(event) = event {
+                    update(event);
+                }
             }
         },
     );
@@ -171,10 +187,22 @@ async fn observe(
         DBusSignalFlags::NONE,
         {
             let observed = observed.clone();
+            let update = update.clone();
             move |signal| {
-                if matches!(signal.signal_name, "SessionNew" | "SessionRemoved") {
-                    let mut state = observed.borrow_mut();
-                    if signal.signal_name == "SessionRemoved" {
+                let mut state = observed.borrow_mut();
+                match signal.signal_name {
+                    "PrepareForSleep" => {
+                        let event = signal
+                            .parameters
+                            .get::<(bool,)>()
+                            .and_then(|(sleeping,)| state.sleep(sleeping));
+                        drop(state);
+                        if let Some(event) = event {
+                            update(event);
+                        }
+                    }
+                    "SessionNew" => state.changed(),
+                    "SessionRemoved" => {
                         if let Some((_, path)) = signal.parameters.get::<(String, ObjectPath)>() {
                             if state
                                 .binding
@@ -184,8 +212,9 @@ async fn observe(
                                 state.binding = None;
                             }
                         }
+                        state.changed();
                     }
-                    state.changed();
+                    _ => {}
                 }
             }
         },
@@ -216,7 +245,7 @@ async fn observe(
                     .borrow_mut()
                     .request((signal.sender_name.to_owned(), path), locked);
                 if let Some(locked) = result {
-                    update(locked);
+                    update(Event::AutomaticLock(locked));
                 }
             }
         },
@@ -258,11 +287,43 @@ async fn observe(
                 });
                 drop(state);
                 if let Some(locked) = result {
-                    update(locked);
+                    update(Event::AutomaticLock(locked));
                 }
             }
         },
     );
+    // Sleep discovery must not delay verification of the initial session lock.
+    let sleep_probe = MainContext::ref_thread_default().spawn_local({
+        let bus = bus.clone();
+        let observed = observed.clone();
+        let update = update.clone();
+        let sleep_epoch = observed.borrow().sleep_epoch;
+        async move {
+            let preparing = call(
+                &bus,
+                LOGIN,
+                MANAGER_PATH,
+                PROPERTIES,
+                "Get",
+                &(MANAGER, "PreparingForSleep").to_variant(),
+                VariantTy::new("(v)").unwrap(),
+            )
+            .await
+            .and_then(|reply| reply.get::<(Variant,)>())
+            .and_then(|(value,)| value.get::<bool>());
+            let event = {
+                let mut state = observed.borrow_mut();
+                if state.sleep_epoch == sleep_epoch {
+                    preparing.and_then(|sleeping| state.sleep(sleeping))
+                } else {
+                    None
+                }
+            };
+            if let Some(event) = event {
+                update(event);
+            }
+        }
+    });
     let mut retry = Duration::from_millis(180);
     while !bus.is_closed() {
         let epoch = observed.borrow().epoch;
@@ -282,7 +343,7 @@ async fn observe(
             (stale, verified, result)
         };
         if let Some(locked) = result {
-            update(locked);
+            update(Event::AutomaticLock(locked));
         }
         if !stale {
             initial.set(true);
@@ -305,7 +366,15 @@ async fn observe(
             .await;
         }
     }
-    observed.borrow_mut().binding = None;
+    sleep_probe.abort();
+    let event = {
+        let mut state = observed.borrow_mut();
+        state.binding = None;
+        state.sleep(false)
+    };
+    if let Some(event) = event {
+        update(event);
+    }
     drop((owners, managers, requests, properties));
 }
 

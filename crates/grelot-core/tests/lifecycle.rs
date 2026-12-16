@@ -1587,3 +1587,47 @@ fn decoded_images_share_live_capacity_without_spending_the_critical_reserve() {
         .is_empty()
     );
 }
+
+#[test]
+fn m11_cancelled_timer_storm_cannot_reactivate_an_idle_deadline() {
+    let mut trace = Trace::new();
+    let owner = 1;
+    let id = trace.send(0, owner, None, notice(Urgency::Normal, 1000)).id;
+    trace.ack(0, id);
+    let mut obsolete = Vec::new();
+    for at in 1..=512 {
+        obsolete.push(trace.engine.next_deadline().unwrap());
+        let replacement = trace.step(
+            at,
+            Event::Notify {
+                request: 1,
+                sender: owner,
+                replaces: Some(id),
+                notice: notice(Urgency::Normal, 1000),
+                wall_timestamp: if at % 2 == 0 { 10 } else { 9_000_000_000 },
+            },
+        );
+        assert_eq!(accepted(&replacement).id, id);
+        trace.ack(at, id);
+        assert_eq!(trace.engine.next_deadline().unwrap().due, at + 1000);
+    }
+    trace.step(600, Event::Suspend(true));
+    assert!(trace.engine.next_deadline().is_none());
+    for stale in obsolete {
+        let effects = trace.step(25_000, Event::Wake(stale));
+        assert!(effects.is_empty());
+    }
+    assert_eq!(trace.state(id), Some(State::Visible));
+    trace.step(25_000, Event::Suspend(false));
+    let active = trace.engine.next_deadline().unwrap();
+    assert_eq!(active.due, 25_912);
+    assert_eq!(
+        closed(&trace.wake(active.due)),
+        [(owner, id, Reason::Expired)]
+    );
+    assert!(trace.engine.next_deadline().is_none());
+    assert!(trace.step(40_000, Event::Wake(active)).is_empty());
+    println!(
+        "M11 DEADLINES: 512 stale wakes, wall-clock jumps, suspend plus delayed dispatch, one expiry, no idle deadline"
+    );
+}

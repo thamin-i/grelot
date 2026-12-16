@@ -6,7 +6,7 @@ from conftest import wait_for, stop, probe, tool
 
 
 @contextmanager
-def audio_server(backend, monkeypatch, tmp_path):
+def audio_server(backend, monkeypatch, tmp_path, *, protocol=False):
     tmp_path.mkdir(mode=0o700,parents=True,exist_ok=True)
     tmp_path.chmod(0o700)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
@@ -35,7 +35,7 @@ def audio_server(backend, monkeypatch, tmp_path):
         assert ("PipeWire" in info) == (backend == "pipewire")
         tool("pactl", "load-module", "module-null-sink", "sink_name=m01")
         wait_for(lambda: "m01" in tool("pactl", "list", "short", "sinks"))
-        yield children[0]
+        yield children[-1] if protocol else children[0]
     finally:
         for child in reversed(children):
             stop(child)

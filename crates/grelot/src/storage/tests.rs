@@ -462,3 +462,89 @@ fn repeated_invalidation_has_one_reserved_queue_entry_per_lifetime_and_cutoff() 
             .all(|job| matches!(job.kind, Incoming::Ready(Work::Erase)))
     );
 }
+
+#[test]
+fn m11_purge_queues_behind_open_write_and_discards_older_pending_page() {
+    let dir = Fixture::new();
+    let path = dir.path();
+    let mut store = open(&path);
+    for seed in 0..65 {
+        write(&mut store, None, record(&format!("existing {seed}"), 42)).unwrap();
+    }
+    drop(store);
+    let diagnostics = crate::diagnostics::Writer::start(io::sink(), false);
+    let (send, receive) = mpsc::channel();
+    let worker = Worker::spawn(
+        Some(path.clone()),
+        str::to_owned,
+        diagnostics.sink.clone(),
+        move |event| send.send(event).unwrap(),
+    );
+    worker.configure(enabled(true, 0).0, true);
+    let ResultEvent::Page {
+        rows,
+        complete: false,
+        generation: 0,
+    } = receive.recv_timeout(Duration::from_secs(3)).unwrap()
+    else {
+        panic!("initial recovery page missing");
+    };
+    assert_eq!(rows.len(), 32);
+
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let old_count: i64 = reader
+        .query_row("SELECT COUNT(*) FROM pending", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(old_count, 65);
+    assert!(worker.save(1, &notice("pre-cutoff write"), 42).is_some());
+    let journal = path.with_file_name("pending.sqlite3-journal");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !journal.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "save never entered its transaction"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    worker.page(rows.last().unwrap().row, 0);
+    let generation = worker.purge();
+    assert!(
+        worker
+            .save(2, &notice("post-cutoff revision"), 42)
+            .is_some()
+    );
+    assert!(
+        receive.try_recv().is_err(),
+        "transaction still holds the write"
+    );
+    reader.execute_batch("COMMIT").unwrap();
+    drop(reader);
+
+    loop {
+        match receive.recv_timeout(Duration::from_secs(3)).unwrap() {
+            ResultEvent::Purged {
+                generation: got,
+                count,
+            } => {
+                assert_eq!((got, count), (generation, Some(66)));
+                break;
+            }
+            ResultEvent::Page { .. } => panic!("discarded page escaped its generation"),
+            _ => {}
+        }
+    }
+    assert!(summary(&open(&path)).is_empty());
+    assert!(
+        receive.try_recv().is_err(),
+        "later write waits for purge release"
+    );
+    worker.release(generation);
+    next_save(&receive);
+    drop(worker);
+    assert_eq!(summary(&open(&path)), ["post-cutoff revision"]);
+    assert!(diagnostics.shutdown());
+    println!(
+        "M11 PURGE: open pre-cutoff write, queued older page, 66 removed, post-cutoff save survived reopen"
+    );
+}
