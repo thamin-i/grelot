@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from datetime import datetime
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -41,7 +42,7 @@ def selected_attempts(attempts, identity):
     return current
 
 
-def installed_events(evidence, label, identity, target):
+def installed_events(evidence, label, identity, target, minimum_seconds):
     installed = identity["targets"][target]
     expected = {
         f"packages/{name}_{identity['package_version']}_amd64.deb": digest
@@ -56,6 +57,13 @@ def installed_events(evidence, label, identity, target):
             and all(f"{digest}  /usr/bin/{name}" in log for name, digest in installed["binary_sha256"].items())
             and [line for line in log if line.startswith("GRELOT-M13 GUEST EXIT ")] == ["GRELOT-M13 GUEST EXIT 0"]):
         raise ValueError(f"missing or inconsistent installed evidence for {label}")
+    starts = [line.removeprefix("GRELOT-M13 START ") for line in log if line.startswith("GRELOT-M13 START ")]
+    ends = [line.removeprefix("GRELOT-M13 END ") for line in log if line.startswith("GRELOT-M13 END ")]
+    if len(starts) != 1 or len(ends) != 1 or not starts[0].endswith("Z") or not ends[0].endswith("Z"):
+        raise ValueError(f"missing or ambiguous guest clock evidence for {label}")
+    wall_elapsed = (datetime.fromisoformat(ends[0]) - datetime.fromisoformat(starts[0])).total_seconds()
+    if wall_elapsed < minimum_seconds:
+        raise ValueError(f"guest clock duration was less than scheduled for {label}")
     return [json.loads(line) for line in log if line.startswith('{"') and line.endswith("}")]
 
 
@@ -67,7 +75,7 @@ def verify_day(evidence, identity, summary):
         for backend in BACKENDS:
             label = f"{short}-{backend}-full-day"
             try:
-                events = installed_events(evidence, label, identity, target)
+                events = installed_events(evidence, label, identity, target, 86400)
                 manifest, completion, _, _ = tools["verify_events"](events, "full-day")
                 tools["verify_identity"](manifest, identity)
                 reported = summary["rehearsals"][f"{target}-{backend}"]
@@ -79,7 +87,7 @@ def verify_day(evidence, identity, summary):
 
         label = f"{short}-pipewire-capacity"
         try:
-            events = installed_events(evidence, label, identity, target)
+            events = installed_events(evidence, label, identity, target, CAPACITY_OFFSETS[-1])
             checkpoints = [event for event in events if event["event"] == "capacity-checkpoint"]
             if not (checkpoints == summary["capacity"][target]["checkpoints"]
                     and [row["scheduled_seconds"] for row in checkpoints] == CAPACITY_OFFSETS
