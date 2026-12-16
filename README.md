@@ -22,11 +22,11 @@ unavailable, [build from source](#build-from-source).
 
 [Verify both downloads](support/installation.md#install-prebuilt-packages)
 against the release manifest. From their directory, install both files
-together. This example uses **1.0.0-rc.3**. Adjust both filenames if you
+together. This example uses **1.0.0-rc.4**. Adjust both filenames if you
 downloaded a different release.
 
 ```sh
-sudo apt install ./grelotctl_1.0.0~rc.3-1_amd64.deb ./grelot_1.0.0~rc.3-1_amd64.deb
+sudo apt install ./grelotctl_1.0.0~rc.4-1_amd64.deb ./grelot_1.0.0~rc.4-1_amd64.deb
 ```
 
 ### Build from source

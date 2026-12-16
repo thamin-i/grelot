@@ -22,8 +22,8 @@ release with both `.deb` files for your system. If the matching pair is
 missing, [build from source](#build-from-source). A GitHub source archive
 does not contain the binary packages.
 
-This example uses **Grelot 1.0.0-rc.3** (Debian package version
-`1.0.0~rc.3-1`). Download `grelotctl` and `grelot` from the same version
+This example uses **Grelot 1.0.0-rc.4** (Debian package version
+`1.0.0~rc.4-1`). Download `grelotctl` and `grelot` from the same version
 and distribution. Use the `debian-13-amd64` or `ubuntu-26.04-amd64` entries
 in `SHA256SUMS`. The filenames are identical across distributions.
 
@@ -31,14 +31,14 @@ In the directory containing the two downloads, calculate their hashes.
 For a different release, use its exact filenames in both commands.
 
 ```sh
-sha256sum ./grelotctl_1.0.0~rc.3-1_amd64.deb ./grelot_1.0.0~rc.3-1_amd64.deb
+sha256sum ./grelotctl_1.0.0~rc.4-1_amd64.deb ./grelot_1.0.0~rc.4-1_amd64.deb
 ```
 
 Compare both hashes with the entries for your distribution in the release
 manifest. Stop if either differs. Install the matching pair together.
 
 ```sh
-sudo apt install ./grelotctl_1.0.0~rc.3-1_amd64.deb ./grelot_1.0.0~rc.3-1_amd64.deb
+sudo apt install ./grelotctl_1.0.0~rc.4-1_amd64.deb ./grelot_1.0.0~rc.4-1_amd64.deb
 ```
 
 The standalone `grelotctl` package can send notifications through an

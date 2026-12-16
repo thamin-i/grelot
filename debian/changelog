@@ -1,3 +1,11 @@
+grelot (1.0.0~rc.4-1) unstable; urgency=medium
+
+  * Measure the decoder address space after it executes.
+  * Align the release inventory test with the one-hour rehearsal.
+  * Update installation and provider-switch instructions.
+
+ -- Thamin <github@thamin.ovh>  Wed, 16 Dec 2026 19:13:06 +0100
+
 grelot (1.0.0~rc.3-1) unstable; urgency=medium
 
   * Drain buffered X11 events so fullscreen suppression clears during i3 IPC loss.
