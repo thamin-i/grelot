@@ -1565,8 +1565,12 @@ impl Display {
             }
         }
         self.publish(input);
+        let redraw_pending = self.refresh;
         self.redraw_local(input, epoch)?;
-        Ok(more)
+        let redrew = redraw_pending && !self.refresh;
+        // Waiting for X11 replies can leave new events in x11rb's queue after
+        // the socket stops being readable. Drain that queue on the next turn.
+        Ok(more || topology || pointer || redrew)
     }
 }
 

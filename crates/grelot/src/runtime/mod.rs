@@ -228,6 +228,7 @@ pub fn run_with_config(settings: Settings, valid_config: bool, log: Sink) -> boo
         let x_events = x_events.clone();
         move |(generation, command)| {
             controller.command(generation, command);
+            x_events.schedule();
             x_events.animate();
         }
     });

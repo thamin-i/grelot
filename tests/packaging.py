@@ -26,8 +26,8 @@ from test_media import colors, streams, synth_wav
 BIN = Path("/usr/bin")
 CONTROL = "io.github.thamin_i.Grelot.Control1"
 CONTROL_PATH = "/io/github/thamin_i/Grelot/Control1"
-PACKAGE_VERSION = "1.0.0~rc.2-1"
-UPSTREAM = "1.0.0-rc.2"
+PACKAGE_VERSION = "1.0.0~rc.3-1"
+UPSTREAM = "1.0.0-rc.3"
 DAEMON_EXAMPLES = Path("/usr/share/doc/grelot/examples")
 ROOT = Path(os.environ["HOME"])
 
