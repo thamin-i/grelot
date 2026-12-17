@@ -14,8 +14,8 @@ from conftest import wait_for, tool
 from test_delivery import BIN, X11, clients, daemon, environment, exchange, mapped_windows, new_id, note, until
 
 
-def synth_wav(path, rate=16_000, seconds=1, amplitude=12_000, channels=1):
-    values = (amplitude if i % 32 < 16 else -amplitude for i in range(round(rate*seconds)))
+def synth_wav(path, rate=16_000, seconds=1, amplitude=12_000, channels=1, period=32):
+    values = (amplitude if i % period < period // 2 else -amplitude for i in range(round(rate*seconds)))
     with wave.open(str(path), "wb") as w:
         w.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
         w.writeframes(b"".join(struct.pack("<h", s)*channels for s in values))

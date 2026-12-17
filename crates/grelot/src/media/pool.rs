@@ -2,7 +2,7 @@ use super::{
     CHILDREN, Failure, INPUT, Result, WAITING,
     files::{self, SourceKey},
     linux,
-    sources::{Catalog, Choice, Sounds, Source},
+    sources::{Catalog, Choice, SoundSource, Sounds, Source},
     wire::{ImageSpec, Kind, Media, READY, Request},
 };
 use std::{
@@ -208,13 +208,15 @@ fn run(
             }
         }
         Task::Sound(plan) => {
-            if let Some(path) = plan.file {
-                if let Some(result) = try_paths([path], Kind::Sound, exe, token)? {
-                    return Ok(Some(result));
+            for source in plan.sources {
+                if cancelled(token) {
+                    return Err(Failure::Cancelled);
                 }
-            }
-            for event in [plan.event, plan.fallback].into_iter().flatten() {
-                for choice in catalog.sounds(&event, plan.profile) {
+                let choices = match source {
+                    SoundSource::File(path) => vec![Choice::File(path)],
+                    SoundSource::Event(event) => catalog.sounds(&event, plan.profile),
+                };
+                for choice in choices {
                     let Choice::File(path) = choice else {
                         return Ok(None);
                     };

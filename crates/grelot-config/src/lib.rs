@@ -191,7 +191,21 @@ pub fn validate(path: &Path, source: &str) -> Result<Candidate, Problem> {
         fields: BTreeMap::new(),
     };
     let raw: Input = toml::from_str(source).map_err(|e| ctx.syntax(e))?;
-    let settings = raw.resolve(&mut ctx)?;
+    let mut settings = raw.resolve(&mut ctx)?;
+    if let Some(directory) = path.parent() {
+        for file in [
+            &mut settings.sound.low_file,
+            &mut settings.sound.normal_file,
+            &mut settings.sound.critical_file,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if file.is_relative() {
+                *file = directory.join(&*file);
+            }
+        }
+    }
     Ok(Candidate {
         settings,
         fields: ctx.fields,

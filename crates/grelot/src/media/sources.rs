@@ -97,11 +97,15 @@ pub fn image_source(value: &str, theme: bool) -> Option<Source> {
     (theme && files::name(value)).then(|| Source::Theme(value.into()))
 }
 
+#[derive(Clone, Debug)]
+pub enum SoundSource {
+    File(PathBuf),
+    Event(String),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Sounds {
-    pub file: Option<PathBuf>,
-    pub event: Option<String>,
-    pub fallback: Option<String>,
+    pub sources: Vec<SoundSource>,
     pub profile: &'static str,
 }
 pub enum Choice {

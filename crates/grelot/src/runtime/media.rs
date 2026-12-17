@@ -5,11 +5,11 @@ use crate::{
         audio::{Audio, Ticket},
         files,
         pool::{self, Cancel, Completion, Pool, Task},
-        sources::{self, Raw, Sounds, Source},
+        sources::{self, Raw, SoundSource, Sounds, Source},
         wire::{ImageSpec, Media},
     },
 };
-use grelot_config::{IconMode, Replace, Settings, SoundMode};
+use grelot_config::{IconMode, Replace, Settings, SoundMode, SoundPreference};
 use grelot_core::{self as core, Id, Output, Revision, Urgency, View};
 use grelot_protocol::notifications::Notification;
 use std::{
@@ -63,28 +63,43 @@ impl Plan {
             || s.sound.volume == 0.0;
         let sounds = (!silence)
             .then(|| {
-                let fallback = (s.sound.mode == SoundMode::Urgency)
-                    .then_some(match urgency {
-                        Urgency::Low => &s.sound.low,
-                        Urgency::Normal => &s.sound.normal,
-                        Urgency::Critical => &s.sound.critical,
-                    })
+                let (configured_file, urgency_event) = if s.sound.mode == SoundMode::Urgency {
+                    let (file, event) = match urgency {
+                        Urgency::Low => (&s.sound.low_file, &s.sound.low),
+                        Urgency::Normal => (&s.sound.normal_file, &s.sound.normal),
+                        Urgency::Critical => (&s.sound.critical_file, &s.sound.critical),
+                    };
+                    (
+                        file.clone().map(SoundSource::File),
+                        files::name(event).then(|| SoundSource::Event(event.clone())),
+                    )
+                } else {
+                    (None, None)
+                };
+                let sender_file = h
+                    .sound_file
+                    .as_deref()
+                    .and_then(files::local)
+                    .map(SoundSource::File);
+                let sender_event = h
+                    .sound_name
+                    .as_ref()
                     .filter(|name| files::name(name))
-                    .cloned();
+                    .map(|name| SoundSource::Event(name.clone()));
+                let ordered = match s.sound.prefer {
+                    SoundPreference::Sender => {
+                        [sender_file, sender_event, configured_file, urgency_event]
+                    }
+                    SoundPreference::Configured => {
+                        [configured_file, sender_file, sender_event, urgency_event]
+                    }
+                };
                 Sounds {
-                    file: h.sound_file.as_deref().and_then(files::local),
-                    event: h
-                        .sound_name
-                        .as_deref()
-                        .filter(|n| files::name(n))
-                        .map(String::from),
-                    fallback,
+                    sources: ordered.into_iter().flatten().collect(),
                     profile: "stereo",
                 }
             })
-            .filter(|sound| {
-                sound.file.is_some() || sound.event.is_some() || sound.fallback.is_some()
-            });
+            .filter(|sound| !sound.sources.is_empty());
         Self {
             main,
             actions: h.action_icons.unwrap_or(false),
@@ -119,11 +134,15 @@ impl Plan {
                 Source::Theme(n) | Source::Desktop(n) => n.len(),
             })
             .sum::<usize>();
-        let audio = self.sounds.as_ref().map_or(0, |s| {
-            s.file.as_ref().map_or(0, |p| p.as_os_str().len())
-                + s.event.as_ref().map_or(0, String::len)
-                + s.fallback.as_ref().map_or(0, String::len)
-        });
+        let audio = self
+            .sounds
+            .iter()
+            .flat_map(|plan| &plan.sources)
+            .map(|source| match source {
+                SoundSource::File(path) => path.as_os_str().len(),
+                SoundSource::Event(name) => name.len(),
+            })
+            .sum::<usize>();
         (images + audio) as u64
     }
     fn can_play(&self, previous: Option<Start>, source: files::SourceKey, at: u64) -> bool {

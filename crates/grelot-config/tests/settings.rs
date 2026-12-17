@@ -11,14 +11,14 @@ fn reference_defaults() {
     let builtins = parse("").unwrap();
     let sample = parse(SAMPLE).unwrap();
     assert_eq!(sample.settings, builtins.settings);
-    assert_eq!(sample.fields.len(), 106);
+    assert_eq!(sample.fields.len(), 110);
     assert_eq!(
         sample
             .fields
             .values()
             .filter(|v| v.supplied.is_some())
             .count(),
-        84
+        88
     );
     assert!(builtins.fields.values().all(|v| v.supplied.is_none()));
     let theme = builtins.settings.theme;
@@ -47,6 +47,10 @@ fn samples(kind: &str) -> (Vec<String>, Vec<String>) {
         "event" => (
             values(&["''", "'message'"]),
             values(&["'/tmp/file'", "'..'"]),
+        ),
+        "sound-path" => (
+            values(&["''", "'sounds/clip.wav'", "'/custom/soft tone.ogg'"]),
+            values(&["'../clip.wav'", "'file:///tmp/clip.wav'"]),
         ),
         "output" => (
             values(&["'focused'", "'DP-1'", "'primary'", "'pointer'"]),
@@ -121,7 +125,7 @@ fn every_setting() {
         counts,
         BTreeMap::from([
             ("Live", 94),
-            ("NextSend", 9),
+            ("NextSend", 13),
             ("Mixed", 1),
             ("Recovery", 1),
             ("Restart", 1)
@@ -173,6 +177,84 @@ fn precedence_and_atomic_rejection() {
         assert!(!err.to_string().contains("PRIVATE"));
     }
 }
+#[test]
+fn per_urgency_sound_settings_are_accepted_by_offline_validation() {
+    let candidate = validate(
+        Path::new("/custom/config/grelot/config.toml"),
+        "sound.prefer='configured'\nsound.normal_file='sounds/Töne soft.ogg'",
+    )
+    .unwrap();
+    assert_eq!(
+        candidate
+            .settings
+            .changed_paths(&parse("").unwrap().settings),
+        ["sound.normal_file", "sound.prefer"],
+    );
+    for key in ["sound.prefer", "sound.normal_file"] {
+        assert_eq!(
+            candidate.fields[key].timing,
+            grelot_config::Timing::NextSend
+        );
+    }
+}
+
+#[test]
+fn sound_paths_use_the_effective_config_directory_and_validate_spelling() {
+    let home = Some(Path::new("/user"));
+    for (root, expected) in [
+        (None, "/user/.config/grelot/sounds/Töne soft.ogg"),
+        (
+            Some(Path::new("")),
+            "/user/.config/grelot/sounds/Töne soft.ogg",
+        ),
+        (
+            Some(Path::new("relative")),
+            "/user/.config/grelot/sounds/Töne soft.ogg",
+        ),
+        (
+            Some(Path::new("/elsewhere")),
+            "/elsewhere/grelot/sounds/Töne soft.ogg",
+        ),
+    ] {
+        let file = config_path(root, home).unwrap();
+        let candidate = validate(
+            &file,
+            "sound.low_file=''\nsound.normal_file='sounds/Töne soft.ogg'\nsound.critical_file='/custom/./urgent.wav'",
+        )
+        .unwrap();
+        let sound = candidate.settings.sound;
+        assert_eq!(sound.low_file, None);
+        assert_eq!(sound.normal_file.as_deref(), Some(Path::new(expected)));
+        assert_eq!(
+            sound.critical_file.as_deref(),
+            Some(Path::new("/custom/urgent.wav"))
+        );
+    }
+
+    let boundary = "é".repeat(512);
+    assert!(parse(&format!("sound.normal_file='{boundary}'")).is_ok());
+    let over = format!("sound.normal_file='{boundary}x'");
+    assert_eq!(parse(&over).err().unwrap().setting(), "sound.normal_file");
+    for spelling in [
+        "'/'",
+        "'.'",
+        "'//host/tone.wav'",
+        "'sounds/../tone.wav'",
+        "'file:tone.wav'",
+        "'https://host/tone.wav'",
+        "'~/tone.wav'",
+        "'$HOME/tone.wav'",
+        "'a\\b.wav'",
+        "\"a\\u0000.wav\"",
+    ] {
+        let error = parse(&format!("sound.normal_file={spelling}"))
+            .err()
+            .unwrap();
+        assert_eq!(error.setting(), "sound.normal_file", "{spelling}");
+        assert!(error.location().is_some());
+    }
+}
+
 #[test]
 fn paths_and_startup() {
     let home = Some(Path::new("/user"));

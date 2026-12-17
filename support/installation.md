@@ -288,6 +288,42 @@ For keyboard shortcuts, review `grelot.conf` in the
 your i3 configuration. Check for conflicts and reload the bindings with
 `i3-msg reload`.
 
+### Choose a sound per urgency
+
+To use your own audio files, add or update the `[sound]` table in
+`config.toml`. Grelot tries the sender's sound first by default and uses
+these files as fallbacks.
+
+```toml
+[sound]
+mode = "urgency"
+low_file = "sounds/soft.wav"
+normal_file = "sounds/chime.ogg"
+critical_file = "sounds/urgent.wav"
+```
+
+To prefer your files to sounds requested by apps, set `prefer = "configured"`
+in the same table. You can set just one file, for example:
+
+```toml
+[sound]
+mode = "urgency"
+prefer = "configured"
+critical_file = "sounds/urgent.wav"
+```
+
+Relative paths start in the directory containing `config.toml`. Absolute
+paths work as well. Use literal paths and choose a PCM WAV or Ogg Vorbis
+clip up to five seconds long. An omitted or empty path skips that file.
+If a configured-first file is unusable, Grelot tries the sender's file,
+then the sender's sound-theme name. Both preferences can fall back to the
+configured urgency theme event (`low`, `normal`, or `critical`). An app's
+request for silence, mute, and lock suppression still apply.
+
+Run `grelotctl config validate && grelotctl reload` to apply the settings
+for new notifications and replacements. A later notification can use a
+newly added file at an existing configured path.
+
 ### Foreground locker example
 
 The optional `grelot-lock.py` example uses `python3-gi` and `i3lock`.
@@ -317,8 +353,11 @@ the new process. Verify the provider and new version after the restart.
 
 For rollback, stop the running Grelot process cleanly and install both
 earlier package files together with `sudo apt install --allow-downgrades`.
-Start the earlier daemon explicitly or use your configured activation route.
-If you have a configuration file, check it with `grelotctl config validate`.
+Before rolling back to rc.4, restore the earlier configuration file or
+remove `sound.prefer`, `sound.low_file`, `sound.normal_file`, and
+`sound.critical_file` from your current file. Validate it with
+`grelotctl config validate` where a configuration file exists. Start the
+earlier daemon explicitly or use your configured activation route.
 An unsupported Pending schema falls back to in-memory delivery while
 preserving the database. Use a compatible build to read it. Keep the current
 database in place so rollback preserves successful purges and later saved records.

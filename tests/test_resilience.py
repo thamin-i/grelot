@@ -105,6 +105,10 @@ def test_m11_lost_acquisition_reply_waits_for_real_audio_ack(tmp_path, monkeypat
 
 @pytest.mark.parametrize("backend", ["pulseaudio", "pipewire"])
 def test_m11_mixed_media_saturation_responsive_lock_close_and_recovery(tmp_path, monkeypatch, backend):
+    mixed_media_saturation(tmp_path, monkeypatch, backend, configured=False)
+
+
+def mixed_media_saturation(tmp_path, monkeypatch, backend, *, configured):
     from PIL import Image
     from random import Random
 
@@ -112,11 +116,13 @@ def test_m11_mixed_media_saturation_responsive_lock_close_and_recovery(tmp_path,
     Image.frombytes("RGB", (2048, 1024), Random(18).randbytes(2048 * 1024 * 3)).save(picture, compress_level=0)
     wav = synth_wav(tmp_path / "tone.wav", seconds=5, amplitude=12000)
     body = f'<img src="{picture.as_uri()}" alt="Local image"/>' * 46
-    hints = {"image-path": variant(picture), "sound-file": variant(wav)}
+    sound_hint = {} if configured else {"sound-file": variant(wav)}
+    sound_settings = f'sound.mode="urgency"\nsound.normal_file="{wav}"\n' if configured else ""
+    hints = {"image-path": variant(picture)} | sound_hint
 
     async def run():
         with audio_server(backend, monkeypatch, tmp_path / "audio"), X11() as display:
-            env = environment(tmp_path, MEMORY)
+            env = environment(tmp_path, MEMORY + sound_settings)
             async with clients(count=2) as (bus, observer), daemon(env, bus) as (process, unique):
                 seen = listen(bus, unique)
                 await asyncio.sleep(.38)
@@ -165,7 +171,7 @@ def test_m11_mixed_media_saturation_responsive_lock_close_and_recovery(tmp_path,
                     await wait_signals(seen, 5)
                     assert {entry[2][0] for entry in seen} == set(live)
                     assert all(entry[2][1] == 3 for entry in seen)
-                    fresh = await send(bus, "New sound recovers", timeout=0, hints={"sound-file": variant(wav)})
+                    fresh = await send(bus, "New sound recovers", timeout=0, hints=sound_hint)
                     await streams(1)
                     await close(bus, fresh)
                     await streams(0)

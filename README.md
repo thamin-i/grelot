@@ -115,6 +115,8 @@ to restore a previous version or provider.
 
 Add `--json` to `grelotctl send` to receive the notification ID as JSON.
 
+For custom notification sounds, see [Choose a sound per urgency](support/installation.md#choose-a-sound-per-urgency).
+
 ## Save Pending across restarts
 
 Pending stays in memory by default. To save outstanding nontransient messages,

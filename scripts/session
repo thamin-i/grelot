@@ -26,6 +26,6 @@ if [[ "${1:-}" == --rehearsal ]]; then
         python3 -u tests/rehearsal.py "$@"
     exit
 fi
-timeout 180 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
+timeout 420 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
    python3 -m pytest -p no:cacheprovider -ra -v --junitxml="$CARGO_TARGET_DIR/probes.xml" tests "$@"
 

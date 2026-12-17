@@ -56,7 +56,10 @@ behavior = [
     "body_click_fallback", "max_visible", "icon_mode",
 ]
 links = ["auto_detect", "confirmation", "on_open", "allowed_schemes"]
-sound = ["mode", "volume", "on_replace", "cooldown_ms", "low", "normal", "critical"]
+sound = [
+    "mode", "volume", "on_replace", "cooldown_ms", "low", "normal", "critical",
+    "prefer", "low_file", "normal_file", "critical_file",
+]
 pending = ["persistent", "recovery", "max_age_hours", "max_saved_items"]
 keyboard = [
     "default_target", "next", "previous", "next_control", "previous_control",

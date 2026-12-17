@@ -83,6 +83,7 @@ def setting_values(kind, current):
         "color": ("#b12ace", "red", False),
         "font": ("Sans 14", "Sans 73", False),
         "event": ("bell", "/tmp/file", False),
+        "sound-path": ("sounds/tone.wav", "../tone.wav", False),
         "output": ("primary", "", False),
         "schemes": (["https"], ["file"], False),
         "keys": ([], [""], False),
@@ -131,7 +132,7 @@ def test_m10_all_setting_paths_validated_and_reported_by_running_daemon(tmp_path
                 _, reset = await reload(bus)
                 assert not reset
                 checked.append(key)
-            assert len(set(checked)) == 106
+            assert len(set(checked)) == 110
             print(f"M10 running daemon accepted and validated {len(checked)} setting paths")
             assert await owner(bus) == unique
     asyncio.run(run())

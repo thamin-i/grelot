@@ -60,6 +60,10 @@ sound.cooldown_ms NextSend 1:
 sound.low NextSend event
 sound.normal NextSend event
 sound.critical NextSend event
+sound.prefer NextSend sender,configured
+sound.low_file NextSend sound-path
+sound.normal_file NextSend sound-path
+sound.critical_file NextSend sound-path
 pending.persistent Live bool
 pending.recovery Recovery summary,silent,replay-critical
 pending.max_age_hours Live 0:

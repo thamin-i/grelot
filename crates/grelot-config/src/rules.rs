@@ -1,3 +1,4 @@
+use std::path::{Component, Path, PathBuf};
 use toml::Value;
 
 pub(super) struct Rule<T> {
@@ -43,6 +44,32 @@ pub(super) const EVENT: Rule<String> = Rule {
         (s.is_empty()
             || (text(v).is_some() && !s.contains(['/', '\\']) && !matches!(s, "." | "..")))
         .then(|| s.to_owned())
+    },
+};
+pub(super) const SOUND_FILE: Rule<Option<PathBuf>> = Rule {
+    expected: "a local audio path up to 1024 UTF-8 bytes or an empty string",
+    parse: |v| {
+        let value = v.as_str()?;
+        if value.is_empty() {
+            return Some(None);
+        }
+        let uri = value.split_once(':').is_some_and(|(scheme, _)| {
+            let mut bytes = scheme.bytes();
+            bytes
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic())
+                && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte))
+        });
+        let path = Path::new(value);
+        (value.len() <= 1024
+            && !value.starts_with("//")
+            && !value.starts_with(['~', '$'])
+            && !value.contains('\\')
+            && !value.chars().any(char::is_control)
+            && !uri
+            && path.file_name().is_some()
+            && !path.components().any(|part| part == Component::ParentDir))
+        .then(|| Some(path.to_owned()))
     },
 };
 pub(super) const FONT: Rule<String> = Rule {

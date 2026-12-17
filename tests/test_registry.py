@@ -13,7 +13,7 @@ def test_inventory():
     frozen = set(CASES["cases"])
     assert len(frozen) == 80 and set(counts) == frozen
     assert counts["N04a"] == 120
-    assert len(set(settings())) == 106
+    assert len(set(settings())) == 110
     for prefix, total in [("hint/", 32), ("category/", 24), ("capability/", 18), ("method/", 16)]:
         assert sum(v.startswith(prefix) for _, v in rows) == total
     checks = Counter(k for k, _ in obligations())
@@ -25,7 +25,7 @@ def test_inventory():
     output = io.StringIO(newline="")
     write_inventory(output)
     assert hashlib.sha256(output.getvalue().encode()).hexdigest() == (
-        "37310a536acefff48913b616fb4fc612a289a17b750c97deb468a0f224af527e"
+        "6d7ba70d564d67edd97f57c4ed85b9c4fc806994264680f24da5f3ce224bfd89"
     )
 
 

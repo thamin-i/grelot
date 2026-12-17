@@ -91,6 +91,10 @@ cooldown_ms = 2000
 low = ""
 normal = "message-new-instant"
 critical = "dialog-warning"
+prefer = "sender"
+low_file = ""
+normal_file = ""
+critical_file = ""
 
 [pending]
 persistent = false

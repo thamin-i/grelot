@@ -4,6 +4,7 @@ use super::{
     rules::*,
 };
 use serde::Deserialize;
+use std::path::PathBuf;
 use toml::{Spanned, Value};
 
 type Field = Option<Spanned<Value>>;
@@ -105,6 +106,11 @@ choice!(
     Sender = "sender",
     Urgency = "urgency",
     Off = "off"
+);
+choice!(
+    SoundPreference,
+    Sender = "sender",
+    Configured = "configured"
 );
 choice!(
     Replace,
@@ -257,6 +263,10 @@ settings! {
         low: String = String::new(), EVENT, NextSend;
         normal: String = "message-new-instant".into(), EVENT, NextSend;
         critical: String = "dialog-warning".into(), EVENT, NextSend;
+        prefer: SoundPreference = SoundPreference::Sender, SoundPreference::RULE, NextSend;
+        low_file: Option<PathBuf> = None, SOUND_FILE, NextSend;
+        normal_file: Option<PathBuf> = None, SOUND_FILE, NextSend;
+        critical_file: Option<PathBuf> = None, SOUND_FILE, NextSend;
     }
     pending: RawPending => Pending {
         persistent: bool = false, BOOL, Live;
