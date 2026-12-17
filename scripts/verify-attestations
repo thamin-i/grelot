@@ -8,20 +8,25 @@ args=(--repo thamin-i/grelot --signer-workflow thamin-i/grelot/.github/workflows
 if [[ -n "$bundle" ]]; then args+=(--bundle "$bundle"); fi
 for file in "$assets"/*; do
     gh attestation verify "$file" "${args[@]}"
+    echo "Verified ${file##*/}"
 done
-# Change one byte stream outside the qualified set and check for rejection.
+# Use the same signed bundle and policy for the original, a changed copy and
+# the original again. CLI error wording varies across versions.
 if [[ -n "$bundle" ]]; then
     probe=$(mktemp -d)
     trap 'rm -rf -- "$probe"' EXIT
-    cp "$assets/SHA256SUMS.downloads" "$probe/"
-    echo tampered >> "$probe/SHA256SUMS.downloads"
-    if gh attestation verify "$probe/SHA256SUMS.downloads" "${args[@]}" > "$probe/result" 2>&1; then
+    original="$assets/SHA256SUMS.downloads"
+    changed="$probe/SHA256SUMS.downloads"
+    cp "$original" "$changed"
+    printf X >> "$changed"
+    if gh attestation verify "$changed" "${args[@]}" > /dev/null 2>&1; then
         echo 'A modified checksum manifest was accepted' >&2
         exit 1
     fi
-    grep -Eiq 'digest|no (matching )?attestations|no matches|no matching subject' "$probe/result" || {
-        cat "$probe/result" >&2
-        exit 1
-    }
-    echo 'Modified manifest correctly rejected'
+    gh attestation verify "$original" "${args[@]}" --format json > "$probe/verified.json"
+    signed=$(jq -er '.[0].verificationResult.statement.subject[]
+        | select(.name == "SHA256SUMS.downloads") | .digest.sha256' "$probe/verified.json")
+    test "$signed" = "$(sha256sum "$original" | cut -d' ' -f1)"
+    test "$signed" != "$(sha256sum "$changed" | cut -d' ' -f1)"
+    echo 'Modified manifest correctly rejected and original reverified'
 fi
