@@ -1,10 +1,11 @@
 name: Help and support
-description: Ask how to install, configure or use Grelot.
+description: For setup questions, try Discussions Q&A first or use this guided form.
 labels: [question]
 body:
   - type: markdown
     attributes:
       value: |
+        [Q&A](https://github.com/thamin-i/grelot/discussions/categories/q-a) is the best place to ask the community. Use this form if you prefer a guided report. If you already asked in Q&A, link the discussion.
         Try [installation](https://github.com/thamin-i/grelot/wiki/Install-the-packages), [i3 setup](https://github.com/thamin-i/grelot/wiki/Start-Grelot-in-i3) or [troubleshooting](https://github.com/thamin-i/grelot/wiki/Troubleshooting).
         **This question is public.** Use invented examples. Keep personal messages, private paths, lock tokens and Pending data out of your post.
         [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/SECURITY.md).
