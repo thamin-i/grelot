@@ -7,7 +7,7 @@ body:
       value: |
         Check [troubleshooting](https://github.com/thamin-i/grelot/wiki/Troubleshooting) and [existing issues](https://github.com/thamin-i/grelot/issues) first.
         **This report is public.** Use invented notifications. Omit private paths, lock tokens and Pending data.
-        [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/.github/SUPPORT.md#security).
+        [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/SECURITY.md).
   - type: input
     id: version
     attributes:

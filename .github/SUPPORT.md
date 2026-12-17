@@ -16,6 +16,6 @@ Share only relevant settings or short, redacted excerpts. Check screenshots for 
 
 ## Security
 
-If you suspect a vulnerability, email [Thamin](mailto:github@thamin.ovh) privately. Include the affected version, what could happen and a minimal example using invented data. Keep vulnerability details out of public issues and pull requests.
+If you suspect a vulnerability, [report it privately on GitHub](https://github.com/thamin-i/grelot/security/advisories/new) or email [Thamin](mailto:github@thamin.ovh). See the [security policy](../SECURITY.md) for supported versions and what to include.
 
 For community conduct concerns, follow the [code of conduct](../CODE_OF_CONDUCT.md#enforcement).

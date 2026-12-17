@@ -7,7 +7,7 @@ body:
       value: |
         Try [installation](https://github.com/thamin-i/grelot/wiki/Install-the-packages), [i3 setup](https://github.com/thamin-i/grelot/wiki/Start-Grelot-in-i3) or [troubleshooting](https://github.com/thamin-i/grelot/wiki/Troubleshooting).
         **This question is public.** Use invented examples. Keep personal messages, private paths, lock tokens and Pending data out of your post.
-        [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/.github/SUPPORT.md#security).
+        [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/SECURITY.md).
   - type: textarea
     id: goal
     attributes:

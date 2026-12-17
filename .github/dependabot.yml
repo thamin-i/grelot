@@ -1,0 +1,27 @@
+version: 2
+updates:
+  # All five crates share the root manifest and lockfile.
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    # Security updates run independently. Keep potentially breaking 0.x
+    # minor releases and all major releases out of routine groups.
+    groups:
+      gtk:
+        applies-to: version-updates
+        patterns: ["gio", "glib", "gtk4", "cairo-rs", "pangocairo"]
+        update-types: ["patch"]
+      images:
+        applies-to: version-updates
+        patterns: ["image", "resvg"]
+        update-types: ["patch"]
+      audio:
+        applies-to: version-updates
+        patterns: ["libpulse-binding", "symphonia"]
+        update-types: ["patch"]
+      serialization:
+        applies-to: version-updates
+        patterns: ["serde", "serde_json", "toml"]
+        update-types: ["minor", "patch"]

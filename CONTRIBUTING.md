@@ -7,7 +7,7 @@ A reproducible example, a clearer installation step or a focused patch can all h
 [Search existing issues](https://github.com/thamin-i/grelot/issues) or [choose an issue form](https://github.com/thamin-i/grelot/issues/new/choose).
 You can [suggest a wiki correction](https://github.com/thamin-i/grelot/issues/new?template=03-documentation.yml) without building Grelot. Include the page URL and the first step that was unclear.
 
-Use invented notification text in reports, tests and screenshots. Remove private paths, usernames and lock tokens. Keep Pending databases private. For suspected vulnerabilities, [contact the maintainer privately](.github/SUPPORT.md#security).
+Use invented notification text in reports, tests and screenshots. Remove private paths, usernames and lock tokens. Keep Pending databases private. For suspected vulnerabilities, [contact the maintainer privately](SECURITY.md).
 
 ## Send a change
 
@@ -18,3 +18,11 @@ Use invented notification text in reports, tests and screenshots. Remove private
 5. [Open a pull request](https://github.com/thamin-i/grelot/compare) against `main`. Explain the result, tests run and any gaps. Mention affected distributions, compatibility changes and the reason for any new dependency.
 
 You can submit a patch even if you only have one distribution available. Leave unrelated checks out of the pull request. Grelot uses the [Beerware license](LICENSE).
+
+## Review dependency changes
+
+Dependabot checks the Cargo workspace monthly and proposes related updates in small groups. Review breaking upgrades separately. Assess security advisories immediately, including those affecting transitive dependencies.
+
+Every change needs human review. Check the manifest and lockfile diff, enabled features, licenses and minimum Rust version. Verify locked builds and tests on Debian 13 and Ubuntu 26.04 LTS, including Rust 1.85.1, before merging. See [testing and packaging](https://github.com/thamin-i/grelot/wiki/Testing-and-packaging) for commands.
+
+Review the distribution image digests in [scripts/images](scripts/images) manually during monthly maintenance and when relevant advisories arrive.
