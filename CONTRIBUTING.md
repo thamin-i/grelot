@@ -19,10 +19,16 @@ Use invented notification text in reports, tests and screenshots. Remove private
 
 You can submit a patch even if you only have one distribution available. Leave unrelated checks out of the pull request. Grelot uses the [Beerware license](LICENSE).
 
+## Read the CI results
+
+[Grelot CI](https://github.com/thamin-i/grelot/actions/workflows/ci.yml) runs on pull requests into `main`, pushes to `main`, Mondays at 04:17 UTC and manual requests. The two Linux jobs run in parallel. The final **Grelot CI** check requires both distributions to pass with matching dependency, variant and probe inventories. On pull requests it also requires dependency review, which rejects new high or critical vulnerabilities across all dependency scopes.
+
+For failures, open the distribution summary. Reproduce the full run with `scripts/validate` after [preparing Docker](https://github.com/thamin-i/grelot/wiki/Testing-and-packaging#prepare-docker). To repeat one job, run `scripts/validate debian "$(mktemp -d)"` or substitute `ubuntu`. Keep raw logs and XML local. GitHub retains the sanitized reports and inventory checksums for seven days.
+
 ## Review dependency changes
 
-Dependabot checks the Cargo workspace monthly and proposes related updates in small groups. Review breaking upgrades separately. Assess security advisories immediately, including those affecting transitive dependencies.
+Dependabot checks the Cargo workspace and GitHub Actions monthly and proposes related updates in small groups. Review breaking upgrades separately. Assess security advisories immediately, including those affecting transitive dependencies.
 
 Every change needs human review. Check the manifest and lockfile diff, enabled features, licenses and minimum Rust version. Verify locked builds and tests on Debian 13 and Ubuntu 26.04 LTS, including Rust 1.85.1, before merging. See [testing and packaging](https://github.com/thamin-i/grelot/wiki/Testing-and-packaging) for commands.
 
-Review the distribution image digests in [scripts/images](scripts/images) manually during monthly maintenance and when relevant advisories arrive.
+Pin actions to full upstream commit hashes and verify the corresponding release tags during review. Review the distribution image digests in [scripts/images](scripts/images) manually during monthly maintenance and when relevant advisories arrive.

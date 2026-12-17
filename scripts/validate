@@ -1,22 +1,64 @@
 #!/bin/bash
-# Retain a unique directory for every attempt, including failures.
+# With no arguments, retain a unique directory for every local attempt.
+# CI runs each platform separately and passes only the reports to compare.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p .local/runs
-out=$(mktemp -d .local/runs/check.XXXXXXXX)
-echo "Results: $out"
-for os in debian ubuntu; do
-    scripts/linux "$os" 2>&1 | tee "$out/$os.log"
-    scripts/linux "$os" cat /home/probe/target/probes.xml > "$out/$os.xml"
-    scripts/linux "$os" python3 scripts/inventory.py > "$out/$os.csv"
-done
-cmp "$out/debian.csv" "$out/ubuntu.csv"
-grep -q '^release: 1.85.1$' "$out/debian.log" || {
-    echo 'Packaged compiler changed. Validate 1.85.1 separately before acceptance.' >&2
-    exit 1
-}
-scripts/linux debian python3 tests/registry.py > "$out/variants.csv"
-scripts/linux ubuntu python3 tests/registry.py > "$out/ubuntu-variants.csv"
-cmp "$out/variants.csv" "$out/ubuntu-variants.csv"
-echo 'Both platform runs passed. Review current advisories separately with scripts/audit.'
 
+fingerprint() {
+    local digest
+    test -s "$2" || { echo "Missing or empty $1" >&2; return 1; }
+    digest=$(shasum -a 256 < "$2")
+    printf '%s  %s\n' "${digest%% *}" "$1"
+}
+
+validate_platform() {
+    local os=$1 variants="$out/variants.csv"
+    if [[ $os == ubuntu ]]; then variants="$out/ubuntu-variants.csv"; fi
+    scripts/linux "$os" 2>&1 | tee "$out/$os.log"
+    if [[ $os == debian ]] && ! grep -Fxq 'release: 1.85.1' "$out/$os.log"; then
+        echo 'Packaged compiler changed. Validate 1.85.1 separately before acceptance.' >&2
+        exit 1
+    fi
+    scripts/linux "$os" cat /home/probe/target/probes.xml > "$out/$os.xml"
+    echo 'Checking inventories'
+    scripts/linux "$os" python3 scripts/inventory.py > "$out/$os.csv"
+    scripts/linux "$os" python3 tests/registry.py > "$variants"
+    {
+        fingerprint dependencies "$out/$os.csv"
+        fingerprint variants "$variants"
+        fingerprint probes tests/probes.txt
+    } > "$out/$os.sha256"
+}
+
+compare() {
+    local os
+    for os in debian ubuntu; do
+        # Reject missing, truncated or stale reports even if both are alike.
+        [[ $(wc -l < "$out/$os.sha256") -eq 3 ]] &&
+            grep -Eq '^[0-9a-f]{64}  dependencies$' "$out/$os.sha256" &&
+            grep -Eq '^[0-9a-f]{64}  variants$' "$out/$os.sha256" &&
+            grep -Fxq "$(fingerprint probes tests/probes.txt)" "$out/$os.sha256" ||
+            { echo "Invalid $os report or different probe list" >&2; exit 1; }
+    done
+    diff -u "$out/debian.sha256" "$out/ubuntu.sha256"
+    echo 'Both platform runs passed. Review current advisories separately with scripts/audit.'
+}
+
+if [[ $# == 0 ]]; then
+    mkdir -p .local/runs
+    out=$(mktemp -d .local/runs/check.XXXXXXXX)
+    echo "Results: $out"
+    validate_platform debian
+    validate_platform ubuntu
+    compare
+elif [[ $# == 2 ]]; then
+    out=$2
+    case "$1" in
+        debian|ubuntu) mkdir -p "$out"; validate_platform "$1" ;;
+        compare) compare ;;
+        *) exit 2 ;;
+    esac
+else
+    echo 'Usage: scripts/validate [debian|ubuntu|compare DIRECTORY]' >&2
+    exit 2
+fi

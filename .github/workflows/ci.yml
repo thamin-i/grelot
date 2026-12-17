@@ -1,0 +1,109 @@
+name: Grelot CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1' # Monday, UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grelot-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development, unknown
+          comment-summary-in-pr: never
+
+  platform:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: debian
+            label: Debian 13
+          - os: ubuntu
+            label: Ubuntu 26.04 LTS
+    env:
+      PLATFORM: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned environment
+        run: scripts/images "$PLATFORM"
+      - name: Fetch locked dependencies
+        run: scripts/linux "$PLATFORM" fetch
+      - name: Run offline checks and collect inventories
+        id: validation
+        run: scripts/validate "$PLATFORM" "$RUNNER_TEMP/results" > "$RUNNER_TEMP/validation.log" 2>&1
+      - name: Summarize checks without publishing raw diagnostics
+        if: success() || failure()
+        env:
+          RESULT: ${{ steps.validation.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          python3 scripts/ci-summary.py "$PLATFORM" "$RESULT" "$RUNNER_TEMP/validation.log" \
+            | tee "$RUNNER_TEMP/results/$PLATFORM.md" >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Retain only the summary and inventory checksums
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validation-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/results/${{ matrix.os }}.md
+            ${{ runner.temp }}/results/${{ matrix.os }}.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  gate:
+    name: Grelot CI
+    needs: [platform, review]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both platforms and the applicable dependency review
+        env:
+          PLATFORMS: ${{ needs.platform.result }}
+          REVIEW: ${{ needs.review.result }}
+          EXPECTED_REVIEW: ${{ github.event_name == 'pull_request' && 'success' || 'skipped' }}
+        run: |
+          echo "Platforms: $PLATFORMS · Dependency review: $REVIEW" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PLATFORMS" != success || "$REVIEW" != "$EXPECTED_REVIEW" ]]; then
+            echo "::error::Check the distribution and dependency review results."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: validation-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/reports
+      - name: Compare dependencies, variants and registered probes
+        run: |
+          scripts/validate compare "$RUNNER_TEMP/reports"
+          echo "Both platforms passed with matching dependencies, variants and probes." >> "$GITHUB_STEP_SUMMARY"
