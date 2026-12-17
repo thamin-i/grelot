@@ -25,6 +25,15 @@ if result != "success":
         print("- Debian must use Rust 1.85.1")
     if stages:
         print(f"- Last check started: {stages[-1]}")
+    for name in sorted(set(re.findall(r"^test ([\w:]+) \.\.\. FAILED$", log, re.M))):
+        print(f"- Failed Rust test: `{name}`")
+    for code in sorted(set(re.findall(r"^error\[(E\d{4})\]", log, re.M))):
+        print(f"- Compiler error: `{code}`")
+    # Keep only source-relative positions, never the associated panic or diagnostic text.
+    locations = re.findall(r"(?:panicked at |--> |Diff in )(?:/src/)?"
+                           r"(crates/[\w/-]+\.rs:\d+(?::\d+)?)", log)
+    for location in dict.fromkeys(locations):
+        print(f"- Rust location: `{location}`")
     # Identify the registered variant without publishing any parameter values.
     probes = Path("tests/probes.txt").read_text().splitlines()
     known = {line.split("[")[0] for line in probes}
