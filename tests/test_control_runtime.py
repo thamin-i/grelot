@@ -55,6 +55,14 @@ def named(title):
     return [int(value) for value in proc.stdout.split()]
 
 
+def click_dismiss_all(panel):
+    # X11 can map Pending before GTK's first frame. Wait for text in the
+    # interior of the button, without depending on its theme or text color.
+    with X11() as display:
+        wait_for(lambda: len(set(display.pixels(panel, 24, 16, 62, 16))) > 1)
+    click(panel, 54, 24)
+
+
 def focused():
     value=sp.run(["xdotool","getwindowfocus"],capture_output=True,text=True,timeout=3)
     return int(value.stdout) if value.returncode==0 and value.stdout.strip().isdigit() else 0
@@ -275,7 +283,7 @@ def test_m07_pending_capacity_and_bulk_snapshot(tmp_path):
             await let_status(first,lambda s:not s["pending_open"] and s["pending_count"]==3)
             assert (await ctl("pending",env=env))[0]==0
             pending,=wait_for(lambda:named("Grelot Pending"))
-            click(pending,75,24)
+            click_dismiss_all(pending)
             await wait_signals(seen,5)
             assert {tuple(event[2]) for event in seen[2:]}=={(i,2) for i in (pinned,*waiting)}
             assert not excluded
