@@ -5,6 +5,16 @@ It places toasts on each output, respects dock reservations and supports
 images, sound, markup, links, actions, expansion and progress. Right-click a
 toast to dismiss it.
 
+<a href="assets/grelot-nightfall.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/nightfall-demo.webp">
+    <img src="assets/nightfall.webp" alt="Grelot on i3 with a message and quick replies, an export at 72% and a critical meteor shower alert">
+  </picture>
+</a>
+
+[**Watch Nightfall with sound**](assets/grelot-nightfall.mp4) · 32.5 seconds, MP4 ·
+[Still screenshot](assets/nightfall.webp) · [Try the theme and chimes](#try-nightfall)
+
 ## Install
 
 Grelot targets **Debian 13** and **Ubuntu 26.04 LTS** on **amd64**. You
@@ -115,7 +125,25 @@ to restore a previous version or provider.
 
 Add `--json` to `grelotctl send` to receive the notification ID as JSON.
 
-For custom notification sounds, see [Choose a sound per urgency](support/installation.md#choose-a-sound-per-urgency).
+### Try Nightfall
+
+The [Nightfall preset](support/themes/nightfall/) pairs a color and a chime
+with each urgency. [Build from source](#build-from-source) to use the full preset.
+With the 1.0.0-rc.4 packages, omit the `[sound]` table to use the colors
+and layout on their own.
+
+| Urgency | Color | Sound |
+| --- | --- | --- |
+| Low | Mint | [Droplet](support/themes/nightfall/sounds/droplet.wav) |
+| Normal | Lilac | [Halo](support/themes/nightfall/sounds/halo.wav) |
+| Critical | Coral | [Meteor](support/themes/nightfall/sounds/meteor.wav) |
+
+Copy the preset’s `config.toml` and `sounds/` directory together into
+`${XDG_CONFIG_HOME:-$HOME/.config}/grelot/`. If you already have a configuration,
+merge the settings you want and keep the WAV files in `sounds/` beside it.
+Run `grelotctl config validate && grelotctl reload` to apply the preset.
+
+For more options, see [Choose a sound per urgency](support/installation.md#choose-a-sound-per-urgency).
 
 ## Save Pending across restarts
 
