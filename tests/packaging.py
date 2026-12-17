@@ -50,7 +50,10 @@ def packages(root, version):
 
 
 def dpkg(*arguments, ok=True):
-    return run("dpkg", *arguments, ok=ok, timeout=45)
+    # Match desktop installs even in Ubuntu's minimized container, which drops
+    # manuals and the opt-in D-Bus and i3 examples under /usr/share/doc.
+    return run("dpkg", "--path-include=/usr/share/doc/grelot*",
+               "--path-include=/usr/share/man/man1/grelot*", *arguments, ok=ok, timeout=45)
 
 
 def runtime_dependencies():

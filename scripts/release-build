@@ -17,7 +17,7 @@ test "$(uname -m)" = x86_64
 echo "${3:?source SHA-256}  $work/source/$archive" | sha256sum --check
 scripts/images "$os"
 docker build -t "grelot-build:$os" --build-arg "BASE=grelot-m01:$os" - <<'DOCKER'
-ARG BASE
+ARG BASE=grelot-m01:debian
 FROM ${BASE}
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends debhelper fakeroot && rm -rf /var/lib/apt/lists/*
