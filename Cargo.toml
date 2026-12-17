@@ -27,7 +27,7 @@ cairo-rs = "0.21"
 pangocairo = "0.21"
 x11rb = { version = "0.14", features = ["randr", "shape", "xinput"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.50", default-features = false }
 libc = "0.2"
 libpulse-binding = { version = "2.30", default-features = false, features = ["pa_v8"] }
 symphonia = { version = "0.5.5", default-features = false, features = ["pcm", "wav", "ogg", "vorbis"] }
