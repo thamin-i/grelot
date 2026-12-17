@@ -703,7 +703,9 @@ def test_m09_fullscreen_stops_only_affected_audio(tmp_path, monkeypatch):
 
 def test_m09_lock_cancels_prompts_keys_and_capacity_without_exit_animation(tmp_path):
     async def run():
+        # Keep the link under the pointer while clicking. Lock must still bypass the exit fade.
         env, opened = handler_environment(tmp_path, """
+animation.appear="none"
 animation.dismiss="fade"
 animation.dismiss_duration_ms=1000
 links.confirmation="always"
