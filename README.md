@@ -16,18 +16,10 @@ path, then [set up Grelot](#set-up-grelot) as your desktop user.
 
 ### Prebuilt packages
 
-Check [GitHub Releases](https://github.com/thamin-i/grelot/releases) for
-both `grelotctl` and `grelot` for your distribution. If the pair is
-unavailable, [build from source](#build-from-source).
-
-[Verify both downloads](support/installation.md#install-prebuilt-packages)
-against the release manifest. From their directory, install both files
-together. This example uses **1.0.0-rc.4**. Adjust both filenames if you
-downloaded a different release.
-
-```sh
-sudo apt install ./grelotctl_1.0.0~rc.4-1_amd64.deb ./grelot_1.0.0~rc.4-1_amd64.deb
-```
+Download the `grelot` and `grelotctl` packages for your distribution and
+`SHA256SUMS.downloads` from the [1.0.0-rc.4 release](https://github.com/thamin-i/grelot/releases/tag/v1.0.0-rc.4).
+Follow the [package verification and installation steps](support/installation.md#install-prebuilt-packages).
+If the pair is unavailable, [build from source](#build-from-source).
 
 ### Build from source
 

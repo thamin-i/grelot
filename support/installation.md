@@ -17,29 +17,22 @@ Use `sudo` for package management only.
 
 ## Install prebuilt packages
 
-Check [GitHub Releases](https://github.com/thamin-i/grelot/releases) for a
-release with both `.deb` files for your system. If the matching pair is
-missing, [build from source](#build-from-source). A GitHub source archive
-does not contain the binary packages.
+Download both `.deb` files for your distribution and `SHA256SUMS.downloads`
+from the [Grelot 1.0.0-rc.4 release](https://github.com/thamin-i/grelot/releases/tag/v1.0.0-rc.4).
+The installed package version is `1.0.0~rc.4-1`. If the matching pair is
+unavailable, [build from source](#build-from-source).
 
-This example uses **Grelot 1.0.0-rc.4** (Debian package version
-`1.0.0~rc.4-1`). Download `grelotctl` and `grelot` from the same version
-and distribution. Use the `debian-13-amd64` or `ubuntu-26.04-amd64` entries
-in `SHA256SUMS`. The filenames are identical across distributions.
-
-In the directory containing the two downloads, calculate their hashes.
-For a different release, use its exact filenames in both commands.
+Run the following from the download directory. Choose `debian-13-amd64` on
+Debian or `ubuntu-26.04-amd64` on Ubuntu. The command installs the pair
+only after the release checksums match.
 
 ```sh
-sha256sum ./grelotctl_1.0.0~rc.4-1_amd64.deb ./grelot_1.0.0~rc.4-1_amd64.deb
+target=debian-13-amd64  # Use ubuntu-26.04-amd64 on Ubuntu.
+grep -F "_${target}.deb" SHA256SUMS.downloads | sha256sum -c &&
+  sudo apt install "./grelotctl_1.0.0-rc.4-1_${target}.deb" "./grelot_1.0.0-rc.4-1_${target}.deb"
 ```
 
-Compare both hashes with the entries for your distribution in the release
-manifest. Stop if either differs. Install the matching pair together.
-
-```sh
-sudo apt install ./grelotctl_1.0.0~rc.4-1_amd64.deb ./grelot_1.0.0~rc.4-1_amd64.deb
-```
+For other releases, follow their asset names and checksum instructions.
 
 The standalone `grelotctl` package can send notifications through an
 existing provider and validate configuration offline. The remaining setup
@@ -93,8 +86,16 @@ when the default branch and the published packages differ.
 
 ### Build the packages offline
 
-Use a matching vendored release archive, or create one from a clean checkout
-on a connected machine with the build dependencies above.
+Download the attached [vendored rc.4 source archive](https://github.com/thamin-i/grelot/releases/download/v1.0.0-rc.4/grelot-1.0.0-rc.4.tar.gz)
+and `SHA256SUMS.downloads` from the release. Verify the archive from the download
+directory before transferring it to the target.
+
+```sh
+grep -F '  grelot-1.0.0-rc.4.tar.gz' SHA256SUMS.downloads | sha256sum -c
+```
+
+You can also create a vendored archive from a clean checkout on a connected
+machine with the build dependencies above.
 
 ```sh
 (
@@ -107,7 +108,7 @@ on a connected machine with the build dependencies above.
 )
 ```
 
-Transfer the archive at the printed path to the target. It includes `Cargo.lock`,
+Use the downloaded or locally built archive on the target. It includes `Cargo.lock`,
 [vendored dependencies](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html),
 Cargo source configuration and dependency notices, including the sources for
 Symphonia and its [MPL-2.0 components](https://www.mozilla.org/en-US/MPL/2.0/FAQ/).
@@ -140,15 +141,16 @@ bindings, the lock wrapper and the optional D-Bus service file. You can
 skip this step if the examples are present.
 
 Some minimal installations exclude `/usr/share/doc`. In that case, open
-the directory containing the matching daemon `.deb` (for source builds,
-the new `.local/packages.*` directory) and extract a temporary copy as
-your regular user.
+the directory containing the daemon `.deb` for your installed version and
+extract a temporary copy as your regular user. Set `daemon_deb` to that file.
+The example uses the Debian rc.4 download filename. For source builds, use
+the daemon package in the new `.local/packages.*` directory.
 
 ```sh
-version=$(dpkg-query -W -f='${Version}' grelot)
+daemon_deb=./grelot_1.0.0-rc.4-1_debian-13-amd64.deb
 GRELOT_EXAMPLES=$(mktemp -d)
 export GRELOT_EXAMPLES
-dpkg-deb --fsys-tarfile "./grelot_${version}_amd64.deb" | \
+dpkg-deb --fsys-tarfile "$daemon_deb" | \
   tar -xf - -C "$GRELOT_EXAMPLES" --strip-components=6 ./usr/share/doc/grelot/examples/
 ls "$GRELOT_EXAMPLES"
 ```
