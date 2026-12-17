@@ -40,17 +40,26 @@ def test_relative_urgency_file_plays_on_first_display(tmp_path, monkeypatch, bac
 
 
 def frequency(capture):
-    """Measure sign crossings in a fixed sample window after the signal begins."""
+    """Measure the first continuous 100 ms of the 16 kHz monitor signal."""
     from array import array
 
     capture()
     samples = array("h", capture.captured)
-    start = next((index for index, value in enumerate(samples) if abs(value) > 400), None)
-    if start is None or len(samples) < start + 1600:
-        return None
-    audible = [value > 0 for value in samples[start:start + 1600] if abs(value) > 150]
-    crossings = sum(left != right for left, right in zip(audible, audible[1:]))
-    return crossings * 5
+    start = None
+    last = -1
+    for index, value in enumerate(samples):
+        if abs(value) > 400:
+            if start is None:
+                start = index
+            last = index
+        # A silent buffer at startup is not part of the tone. Two milliseconds
+        # is much longer than any fixture spends near a zero crossing.
+        if start is not None and index - last >= 32:
+            start = None
+        if start is not None and index + 1 - start == 1600:
+            signs = [v > 0 for v in samples[start:index + 1] if abs(v) > 150]
+            return sum(a != b for a, b in zip(signs, signs[1:])) * 5
+    return None
 
 
 async def clear_monitor(capture):
