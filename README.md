@@ -5,14 +5,14 @@ It places toasts on each output, respects dock reservations and supports
 images, sound, markup, links, actions, expansion and progress. Right-click a
 toast to dismiss it.
 
-<a href="assets/grelot-nightfall.mp4?raw=true">
+<a href="https://raw.githubusercontent.com/thamin-i/grelot/main/assets/grelot-nightfall.mp4">
   <picture>
     <source media="(prefers-reduced-motion: no-preference)" srcset="assets/nightfall-demo.webp">
     <img src="assets/nightfall.webp" alt="Grelot on i3 with a message and quick replies, an export at 72% and a critical meteor shower alert">
   </picture>
 </a>
 
-[**Download Nightfall with sound**](assets/grelot-nightfall.mp4?raw=true) · 32.5 seconds, MP4 ·
+[**Download Nightfall with sound**](https://raw.githubusercontent.com/thamin-i/grelot/main/assets/grelot-nightfall.mp4) · 32.5 seconds, MP4 ·
 [Still screenshot](assets/nightfall.webp) · [Try the theme and chimes](#try-nightfall)
 
 ## Install
@@ -134,9 +134,9 @@ and layout on their own.
 
 | Urgency | Color | Download WAV |
 | --- | --- | --- |
-| Low | Mint | [Droplet](support/themes/nightfall/sounds/droplet.wav?raw=true) |
-| Normal | Lilac | [Halo](support/themes/nightfall/sounds/halo.wav?raw=true) |
-| Critical | Coral | [Meteor](support/themes/nightfall/sounds/meteor.wav?raw=true) |
+| Low | Mint | [Droplet](https://raw.githubusercontent.com/thamin-i/grelot/main/support/themes/nightfall/sounds/droplet.wav) |
+| Normal | Lilac | [Halo](https://raw.githubusercontent.com/thamin-i/grelot/main/support/themes/nightfall/sounds/halo.wav) |
+| Critical | Coral | [Meteor](https://raw.githubusercontent.com/thamin-i/grelot/main/support/themes/nightfall/sounds/meteor.wav) |
 
 Copy the preset’s `config.toml` and `sounds/` directory together into
 `${XDG_CONFIG_HOME:-$HOME/.config}/grelot/`. If you already have a configuration,
