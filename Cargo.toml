@@ -37,3 +37,14 @@ url = "2.5"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 serde_json = "1.0.157"
+
+# Exercise maximum-size PNGs under the decoder's one-second CPU limit even
+# in development and test builds. Keep workspace code and assertions intact.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.fdeflate]
+opt-level = 2
