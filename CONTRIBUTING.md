@@ -4,10 +4,21 @@ A reproducible example, a clearer installation step or a focused patch can all h
 
 ## Start with a problem
 
+[Ask in Q&A](https://github.com/thamin-i/grelot/discussions/categories/q-a) for setup help. If the behavior is still open for discussion, [share an idea](https://github.com/thamin-i/grelot/discussions/categories/ideas) and check the [roadmap](https://github.com/thamin-i/grelot/wiki/Roadmap). When you can describe the problem and expected result, open an issue and link any related discussion.
+
 [Search existing issues](https://github.com/thamin-i/grelot/issues) or [choose an issue form](https://github.com/thamin-i/grelot/issues/new/choose).
 You can [suggest a wiki correction](https://github.com/thamin-i/grelot/issues/new?template=03-documentation.yml) without building Grelot. Include the page URL and the first step that was unclear.
 
 Use invented notification text in reports, tests and screenshots. Remove private paths, usernames and lock tokens. Keep Pending databases private. For suspected vulnerabilities, [contact the maintainer privately](SECURITY.md).
+
+## Find work and follow progress
+
+Look for [good first issues](https://github.com/thamin-i/grelot/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [help wanted](https://github.com/thamin-i/grelot/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). If you plan to work on an issue, leave a comment so others can coordinate with you.
+
+- **Area** labels identify the affected parts of Grelot. A report about a missing chime after an upgrade might involve both `area: sound` and `area: packaging`.
+- **Triage** labels tell you what would help next. `needs information` asks for details, `needs reproduction` asks for repeatable steps, and `confirmed` means the maintainer verified the behavior.
+- **Priority** reflects impact. The maintainer uses `priority: critical` for blockers, `priority: high` for major disruption and `priority: normal` for routine work.
+- **Milestones** group accepted work by release. [1.0.0](https://github.com/thamin-i/grelot/milestone/1) covers stable qualification and fixes within V1. [1.1.0](https://github.com/thamin-i/grelot/milestone/2) is reserved for accepted improvements after V1.
 
 ## Send a change
 

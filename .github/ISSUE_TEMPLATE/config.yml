@@ -3,6 +3,12 @@ contact_links:
   - name: Report a security problem privately
     url: https://github.com/thamin-i/grelot/blob/main/SECURITY.md
     about: Use GitHub’s private reporting form or email the maintainer.
+  - name: Ask the community in Q&A
+    url: https://github.com/thamin-i/grelot/discussions/categories/q-a
+    about: Get help with installation, configuration, shortcuts and everyday use.
+  - name: Explore a new idea
+    url: https://github.com/thamin-i/grelot/discussions/categories/ideas
+    about: Discuss possible approaches before filing a feature request.
   - name: Troubleshoot Grelot
     url: https://github.com/thamin-i/grelot/wiki/Troubleshooting
     about: Check notification delivery, sound, startup and configuration.
