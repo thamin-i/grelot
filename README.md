@@ -6,9 +6,10 @@ alerts in Pending.
 
 **[Install the .deb packages](https://github.com/thamin-i/grelot/wiki/Install-the-packages)** · [Start Grelot in i3](https://github.com/thamin-i/grelot/wiki/Start-Grelot-in-i3) · [Browse the wiki](https://github.com/thamin-i/grelot/wiki)
 
-The [RC4 pre-release](https://github.com/thamin-i/grelot/releases/tag/v1.0.0-rc.4)
+The [RC5 pre-release](https://github.com/thamin-i/grelot/releases/tag/v1.0.0-rc.5)
 includes matching `grelot` and `grelotctl` packages for **Debian 13** and
-**Ubuntu 26.04 LTS** on **amd64**.
+**Ubuntu 26.04 LTS** on **amd64**. You can now assign a different sound
+file to low, normal and critical notifications.
 
 <a href="https://raw.githubusercontent.com/thamin-i/grelot/main/assets/grelot-nightfall.mp4">
   <picture>

@@ -18,8 +18,8 @@ Use `sudo` for package management only.
 ## Install prebuilt packages
 
 Download both `.deb` files for your distribution and `SHA256SUMS.downloads`
-from the [Grelot 1.0.0-rc.4 release](https://github.com/thamin-i/grelot/releases/tag/v1.0.0-rc.4).
-The installed package version is `1.0.0~rc.4-1`. If the matching pair is
+from the [Grelot 1.0.0-rc.5 release](https://github.com/thamin-i/grelot/releases/tag/v1.0.0-rc.5).
+The installed package version is `1.0.0~rc.5-1`. If the matching pair is
 unavailable, [build from source](#build-from-source).
 
 Run the following from the download directory. Choose `debian-13-amd64` on
@@ -28,8 +28,9 @@ only after the release checksums match.
 
 ```sh
 target=debian-13-amd64  # Use ubuntu-26.04-amd64 on Ubuntu.
-grep -F "_${target}.deb" SHA256SUMS.downloads | sha256sum -c &&
-  sudo apt install "./grelotctl_1.0.0-rc.4-1_${target}.deb" "./grelot_1.0.0-rc.4-1_${target}.deb"
+grep -F "  grelot_1.0.0-rc.5-1_${target}.deb" SHA256SUMS.downloads | sha256sum -c - &&
+grep -F "  grelotctl_1.0.0-rc.5-1_${target}.deb" SHA256SUMS.downloads | sha256sum -c - &&
+  sudo apt install "./grelotctl_1.0.0-rc.5-1_${target}.deb" "./grelot_1.0.0-rc.5-1_${target}.deb"
 ```
 
 For other releases, follow their asset names and checksum instructions.
@@ -86,12 +87,12 @@ when the default branch and the published packages differ.
 
 ### Build the packages offline
 
-Download the attached [vendored rc.4 source archive](https://github.com/thamin-i/grelot/releases/download/v1.0.0-rc.4/grelot-1.0.0-rc.4.tar.gz)
+Download the attached [vendored rc.5 source archive](https://github.com/thamin-i/grelot/releases/download/v1.0.0-rc.5/grelot-1.0.0-rc.5.tar.gz)
 and `SHA256SUMS.downloads` from the release. Verify the archive from the download
 directory before transferring it to the target.
 
 ```sh
-grep -F '  grelot-1.0.0-rc.4.tar.gz' SHA256SUMS.downloads | sha256sum -c
+grep -F '  grelot-1.0.0-rc.5.tar.gz' SHA256SUMS.downloads | sha256sum -c
 ```
 
 You can also create a vendored archive from a clean checkout on a connected
@@ -126,7 +127,8 @@ the runtime dependencies.
 ### Check the installation
 
 ```sh
-command -v grelot grelotctl
+command -v grelot
+command -v grelotctl
 grelot --version
 grelotctl --version
 ```
@@ -143,11 +145,11 @@ skip this step if the examples are present.
 Some minimal installations exclude `/usr/share/doc`. In that case, open
 the directory containing the daemon `.deb` for your installed version and
 extract a temporary copy as your regular user. Set `daemon_deb` to that file.
-The example uses the Debian rc.4 download filename. For source builds, use
+The example uses the Debian rc.5 download filename. For source builds, use
 the daemon package in the new `.local/packages.*` directory.
 
 ```sh
-daemon_deb=./grelot_1.0.0-rc.4-1_debian-13-amd64.deb
+daemon_deb=./grelot_1.0.0-rc.5-1_debian-13-amd64.deb
 GRELOT_EXAMPLES=$(mktemp -d)
 export GRELOT_EXAMPLES
 dpkg-deb --fsys-tarfile "$daemon_deb" | \
@@ -290,7 +292,8 @@ your i3 configuration. Check for conflicts and reload the bindings with
 
 ### Choose a sound per urgency
 
-To use your own audio files, add or update the `[sound]` table in
+With RC5, you can use a different local audio file for each urgency.
+Add or update the `[sound]` table in
 `config.toml`. Grelot tries the sender's sound first by default and uses
 these files as fallbacks.
 

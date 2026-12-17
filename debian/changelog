@@ -1,3 +1,11 @@
+grelot (1.0.0~rc.5-1) unstable; urgency=medium
+
+  * Support a local sound file for each notification urgency.
+  * Allow configured sounds to take priority over application requests.
+  * Document the Nightfall preset and per-urgency sound settings.
+
+ -- Thamin <github@thamin.ovh>  Thu, 17 Dec 2026 10:08:07 +0100
+
 grelot (1.0.0~rc.4-1) unstable; urgency=medium
 
   * Measure the decoder address space after it executes.
