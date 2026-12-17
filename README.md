@@ -4,7 +4,7 @@
 
 Grelot is a Rust notification daemon for **i3 on X11**. Act on notifications from the keyboard, track a download in a single toast and revisit missed alerts in **Pending**.
 
-**[Install the .deb packages](https://github.com/thamin-i/grelot/wiki/Install-the-packages)** (amd64) · [Start Grelot in i3](https://github.com/thamin-i/grelot/wiki/Start-Grelot-in-i3) · [Browse the wiki](https://github.com/thamin-i/grelot/wiki)
+**[Try Grelot in your browser](https://thamin-i.github.io/grelot/)** · [Install the .deb packages](https://github.com/thamin-i/grelot/wiki/Install-the-packages) (amd64) · [Start Grelot in i3](https://github.com/thamin-i/grelot/wiki/Start-Grelot-in-i3) · [Browse the wiki](https://github.com/thamin-i/grelot/wiki)
 
 <a href="https://raw.githubusercontent.com/thamin-i/grelot/main/assets/grelot-nightfall.mp4">
   <picture>

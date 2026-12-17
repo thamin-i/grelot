@@ -1,0 +1,109 @@
+name: Website
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - website/**
+      - assets/**
+      - support/themes/nightfall/sounds/**
+      - .github/workflows/website.yml
+  workflow_run:
+    workflows: [Grelot CI]
+    types: [completed]
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    name: Request fresh downloads on main
+    if: github.repository == 'thamin-i/grelot' && github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      # Pages only accepts main. Never check out a release tag in this job.
+      - run: gh workflow run website.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    name: Validate website
+    if: >-
+      github.repository == 'thamin-i/grelot' &&
+      (github.event_name == 'pull_request' ||
+       (github.ref == 'refs/heads/main' &&
+        (github.event_name == 'workflow_dispatch' ||
+         (github.event_name == 'workflow_run' &&
+          contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event) &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.head_sha == github.sha &&
+          github.event.workflow_run.conclusion == 'success'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require a green main commit for manual and release refreshes
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')
+          test "$conclusion" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release selection, hashes, local assets and JavaScript
+        run: |
+          python3 -m unittest discover -s website -v
+          node --check website/site.js
+      - name: Build from public releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 website/build.py "$RUNNER_TEMP/public"
+      - name: Check the assembled page in Chrome
+        run: |
+          python3 -m http.server 8795 --bind 127.0.0.1 --directory "$RUNNER_TEMP/public" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 4 --retry-connrefused -fsS http://127.0.0.1:8795/ -o /dev/null
+          google-chrome --headless --disable-gpu --user-data-dir="$RUNNER_TEMP/chrome" \
+            --dump-dom http://127.0.0.1:8795/ > "$RUNNER_TEMP/rendered.html"
+          grep -q '<html lang="en" class="ready">' "$RUNNER_TEMP/rendered.html"
+          grep -q 'Preview · Send to start' "$RUNNER_TEMP/rendered.html"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request'
+        with:
+          path: ${{ runner.temp }}/public
+
+  deploy:
+    name: Deploy website
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: grelot-pages-production
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Guard against deploying a superseded commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
