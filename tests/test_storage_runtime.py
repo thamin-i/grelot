@@ -13,7 +13,7 @@ from dbus_next import MessageType, Variant
 import pytest
 
 from conftest import wait_for
-from test_control_runtime import control, ctl, denied, let_status, named, result, target
+from test_control_runtime import click_dismiss_all, control, ctl, denied, let_status, named, result, target
 from test_delivery import BIN, CONTROL, X11, clients, daemon, environment, exchange, private_bus, until
 from test_presentation import click, listen, rectangle, send, wait_signals
 
@@ -509,7 +509,7 @@ def test_m08_pending_bulk_dismisses_recovered_rows_and_live_ids(tmp_path):
                 await committed(path, lambda values: len(values) == 3)
                 assert result(await control(bus, "OpenPending")) == []
                 panel, = wait_for(lambda: named("Grelot Pending"))
-                click(panel, 54, 24)
+                click_dismiss_all(panel)
                 await let_status(bus, lambda s: s["pending_open"] and s["pending_count"] == 0)
                 await wait_signals(seen, 1)
                 assert [event[2] for event in seen] == [[live, 2]]
