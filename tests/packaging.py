@@ -26,8 +26,9 @@ from test_media import colors, streams, synth_wav
 BIN = Path("/usr/bin")
 CONTROL = "io.github.thamin_i.Grelot.Control1"
 CONTROL_PATH = "/io/github/thamin_i/Grelot/Control1"
-PACKAGE_VERSION = "1.0.0~rc.5-1"
-UPSTREAM = "1.0.0-rc.5"
+UPSTREAM, PACKAGE_VERSION = sp.check_output(
+    [sys.executable, "scripts/release.py", "version"], text=True
+).split()
 DAEMON_EXAMPLES = Path("/usr/share/doc/grelot/examples")
 ROOT = Path(os.environ["HOME"])
 
@@ -210,6 +211,14 @@ async def switch_and_upgrade(bus, other, pkg_root, base):
     activation.parent.mkdir(parents=True)
     activation.write_text("[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=/bin/false\n")
     before = fingerprint(home)
+    # Exercise the actual candidate CLI alone before installing the previous pair.
+    dpkg("-i", candidate[0])
+    assert not (BIN / "grelot").exists()
+    assert run(BIN / "grelotctl", "--version").stdout.decode().strip() == f"grelotctl {UPSTREAM}"
+    assert (await cli("send", "Independent candidate CLI", env=env))[0] == 0
+    assert former.received == 1 and await wire.owner(bus) == prior_owner
+    dpkg("--purge", "grelotctl")
+    former.received = 0
     dpkg("-i", older[0])
     assert await wire.owner(bus) == prior_owner and not (BIN / "grelot").exists()
     assert await cli("config", "validate", env=env | {"DISPLAY": "", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/missing"}) == (0, b"", b"")

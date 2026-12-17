@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(realpath "$1")
+mkdir "$work/source" "$work/unpacked"
+git diff --exit-code HEAD --
+cargo vendor --locked --versioned-dirs "$work/vendor" > /dev/null
+name=$(scripts/source-release "$work/vendor" "$work/source")
+archive="$work/source/$name"
+tar -xzf "$archive" -C "$work/unpacked" --strip-components=1
+test "$(cat "$work/unpacked/SOURCE-TREE")" = "$(git rev-parse 'HEAD^{tree}')"
+git ls-files -z | while IFS= read -r -d '' file; do
+    cmp "$file" "$work/unpacked/$file"
+done
+(
+    cd "$work/unpacked"
+    cargo metadata --frozen --format-version 1 > /dev/null
+    python3 scripts/vendor-notices.py vendor "$work/notices"
+)
+sha256sum "$archive" | cut -d' ' -f1

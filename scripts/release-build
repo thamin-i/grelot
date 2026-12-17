@@ -1,0 +1,59 @@
+#!/bin/bash
+# Called on an amd64 runner. Build once, then mount the output read-only for qualification.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+case "$1" in
+    debian) target=debian-13-amd64 ;;
+    ubuntu) target=ubuntu-26.04-amd64 ;;
+    *) exit 2 ;;
+esac
+os=$1
+work=$(realpath "$2")
+cd "$(dirname "$0")/.."
+versions=$(python3 scripts/release.py version)
+archive="grelot-${versions% *}.tar.gz"
+version=${versions#* }
+test "$(uname -m)" = x86_64
+echo "${3:?source SHA-256}  $work/source/$archive" | sha256sum --check
+scripts/images "$os"
+docker build -t "grelot-build:$os" --build-arg "BASE=grelot-m01:$os" - <<'DOCKER'
+ARG BASE
+FROM ${BASE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends debhelper fakeroot && rm -rf /var/lib/apt/lists/*
+USER probe
+DOCKER
+
+# No host credentials, checkout writes, network or package manager access during compilation.
+builder=$(docker create --init --network none --cap-drop=ALL --security-opt=no-new-privileges \
+    -v "$PWD:/src:ro" -v "$work/source:/input:ro" "grelot-build:$os" \
+    bash -ec 'mkdir packages; /src/scripts/package "$1" "$PWD/packages"; /src/scripts/check-package-contents "$PWD/packages"' \
+    build "/input/$archive")
+trap 'docker rm -f "$builder" >/dev/null' EXIT
+if ! docker start -a "$builder" > "$work/build.log" 2>&1; then
+    tail -30 "$work/build.log" >&2
+    exit 1
+fi
+test "$(docker inspect --format='{{.State.ExitCode}}' "$builder")" = 0
+pair="$work/$target"
+mkdir "$pair"
+for package in grelot grelotctl; do
+    file="${package}_${version}_amd64.deb"
+    docker cp "$builder:/home/probe/packages/$file" "$pair/$file"
+done
+(cd "$pair" && sha256sum *.deb > qualified.sha256)
+mkdir "$work/installed"
+cp "$pair"/*.deb "$work/previous"/*.deb "$work/installed/"
+# The root package operator exists only inside this disposable container.
+for mode in candidate-only upgrade-and-rollback; do
+    log="$work/$mode.log"
+    if ! docker run --rm --init --network none --user root -e GRELOT_M12_ISOLATED=1 \
+        -v "$PWD:/src:ro" -w /src -v "$work/installed:/packages:ro" \
+        "grelot-m01:$os" scripts/installed-check /packages "$mode" > "$log" 2>&1; then
+        echo "Failed installed checks on $target ($mode)" >&2
+        grep -E '^  File "/src/tests/|^M06 stream count|^AssertionError' "$log" | cut -c1-170 >&2 || true
+        exit 1
+    fi
+    echo "$target $mode passed"
+done
+(cd "$pair" && sha256sum --check qualified.sha256)

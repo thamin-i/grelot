@@ -2,7 +2,9 @@
 set -euo pipefail
 export LC_ALL=C.UTF-8
 dir=$(realpath "${1:?expected package directory}")
-version=1.0.0~rc.5-1
+cd "$(dirname "$0")/.."
+versions=$(python3 scripts/release.py version)
+version=${versions#* }
 for name in grelot grelotctl; do
     file="$dir/${name}_${version}_amd64.deb"
     test "$(dpkg-deb -f "$file" Package)" = "$name"
