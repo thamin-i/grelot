@@ -199,8 +199,8 @@ def test_m08_all_recovery_views_and_purge(tmp_path, mode, limit):
                     assert not named("Grelot Pending")
                     assert rows(path) == before
                 elif mode == "replay-critical":
-                    replay = wait_for(lambda: named("Grelot recovered critical"))
-                    assert len(replay) == min(limit, 2)
+                    # X11 maps replay cards one at a time. The first map is not a barrier.
+                    wait_for(lambda: len(named("Grelot recovered critical")) == min(limit, 2))
                     assert not named("Grelot recovery")
                 else:
                     assert not named("Grelot recovery") and not named("Grelot recovered critical")

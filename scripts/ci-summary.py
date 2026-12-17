@@ -25,9 +25,16 @@ if result != "success":
         print("- Debian must use Rust 1.85.1")
     if stages:
         print(f"- Last check started: {stages[-1]}")
-    # Restrict identifiers to the registered test names, excluding parameter values.
-    known = {line.split("[")[0] for line in Path("tests/probes.txt").read_text().splitlines()}
-    failed = re.findall(r"^(?:FAILED|ERROR) tests/\w+\.py::(test_\w+)", log, re.M)
-    for name in sorted(known.intersection(failed)):
-        print(f"- Failed probe: `{name}`")
+    # Identify the registered variant without publishing any parameter values.
+    probes = Path("tests/probes.txt").read_text().splitlines()
+    known = {line.split("[")[0] for line in probes}
+    failed = re.findall(r"^(?:FAILED|ERROR) tests/\w+\.py::(test_\w+)(\[[^\n]*?\])?(?= - |$)", log, re.M)
+    for name, params in sorted(set(failed)):
+        if name in known:
+            case = name + params
+            where = f" (tests/probes.txt line {probes.index(case) + 1})" if case in probes else ""
+            print(f"- Failed probe: `{name}`{where}")
+    frames = re.findall(r"^(tests/\w+\.py:\d+): in ", log, re.M)
+    for frame in dict.fromkeys(frames):
+        print(f"- Test location: `{frame}`")
     print(f"- Reproduce in a prepared checkout with `scripts/linux {platform}`.")
