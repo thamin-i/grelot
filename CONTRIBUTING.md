@@ -15,6 +15,8 @@ Use invented notification text in reports, tests and screenshots. Remove private
 
 Look for [good first issues](https://github.com/thamin-i/grelot/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [help wanted](https://github.com/thamin-i/grelot/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). If you plan to work on an issue, leave a comment so others can coordinate with you.
 
+Use the [label list](https://github.com/thamin-i/grelot/labels) to filter issues by area, priority or the next step in triage.
+
 - **Area** labels identify the affected parts of Grelot. A report about a missing chime after an upgrade might involve both `area: sound` and `area: packaging`.
 - **Triage** labels tell you what would help next. `needs information` asks for details, `needs reproduction` asks for repeatable steps, and `confirmed` means the maintainer verified the behavior.
 - **Priority** reflects impact. The maintainer uses `priority: critical` for blockers, `priority: high` for major disruption and `priority: normal` for routine work.

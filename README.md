@@ -19,7 +19,7 @@ Grelot is a Rust notification daemon for **i3 on X11**. Act on notifications fro
 
 - **Use Grelot** · [Keyboard shortcuts](https://github.com/thamin-i/grelot/wiki/Everyday-use) · [Configuration](https://github.com/thamin-i/grelot/wiki/Configuration) · [Troubleshooting](https://github.com/thamin-i/grelot/wiki/Troubleshooting)
 - **Automate** · [Settings reference](https://github.com/thamin-i/grelot/wiki/Settings-reference) · [CLI and JSON](https://github.com/thamin-i/grelot/wiki/Command-line) · [D-Bus](https://github.com/thamin-i/grelot/wiki/D-Bus-integration)
-- **Community** · [Ask a question](https://github.com/thamin-i/grelot/discussions/categories/q-a) · [Share your setup](https://github.com/thamin-i/grelot/discussions/categories/show-and-tell) · [Roadmap](https://github.com/thamin-i/grelot/wiki/Roadmap)
+- **[Community](https://github.com/thamin-i/grelot/discussions/9)** · [Ask a question](https://github.com/thamin-i/grelot/discussions/categories/q-a) · [Share your setup](https://github.com/thamin-i/grelot/discussions/categories/show-and-tell) · [Roadmap](https://github.com/thamin-i/grelot/wiki/Roadmap)
 
 ## Contributing
 
