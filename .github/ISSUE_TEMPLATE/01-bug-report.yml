@@ -1,0 +1,82 @@
+name: Bug report
+description: Something went wrong while installing or using Grelot.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [troubleshooting](https://github.com/thamin-i/grelot/wiki/Troubleshooting) and [existing issues](https://github.com/thamin-i/grelot/issues) first.
+        **This report is public.** Use invented notifications. Omit private paths, lock tokens and Pending data.
+        [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/.github/SUPPORT.md#security).
+  - type: input
+    id: version
+    attributes:
+      label: Grelot version
+      description: Run `grelot --version` and `grelotctl --version`. Include both if they differ. Enter “Unknown” if unavailable.
+    validations:
+      required: true
+  - type: input
+    id: distribution
+    attributes:
+      label: Distribution and version
+      description: Include the architecture if known. Enter “Unknown” if unsure.
+      placeholder: Ubuntu 26.04 LTS, amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation method
+      options:
+        - GitHub release packages (.deb)
+        - Built from a release archive
+        - Built from a Git checkout
+        - Other
+        - Unknown
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you do just before the problem? Include a minimal command if possible.
+      placeholder: |
+        1. Start Grelot in i3.
+        2. Run grelotctl send "Test" "Hello".
+        3. Right-click the notification.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include any error message or exit code you can share safely.
+    validations:
+      required: true
+  - type: input
+    id: i3
+    attributes:
+      label: i3 version
+      description: Run `i3 --version` inside your session.
+  - type: input
+    id: displays
+    attributes:
+      label: Monitor configuration
+      description: For display issues, mention the number of screens, focus and fullscreen state.
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant settings
+      description: Share only the smallest redacted TOML snippet that reproduces the problem.
+      render: toml
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted logs or screenshots
+      description: Use a short excerpt or a cropped screenshot. Remove notification contents, usernames, private paths and tokens.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/thamin-i/grelot/blob/main/.github/SUPPORT.md#security
+    about: Find the private reporting address before sharing vulnerability details.
+  - name: Troubleshoot Grelot
+    url: https://github.com/thamin-i/grelot/wiki/Troubleshooting
+    about: Check notification delivery, sound, startup and configuration.

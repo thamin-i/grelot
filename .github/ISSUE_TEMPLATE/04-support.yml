@@ -1,0 +1,28 @@
+name: Help and support
+description: Ask how to install, configure or use Grelot.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Try [installation](https://github.com/thamin-i/grelot/wiki/Install-the-packages), [i3 setup](https://github.com/thamin-i/grelot/wiki/Start-Grelot-in-i3) or [troubleshooting](https://github.com/thamin-i/grelot/wiki/Troubleshooting).
+        **This question is public.** Use invented examples. Keep personal messages, private paths, lock tokens and Pending data out of your post.
+        [Report security problems privately](https://github.com/thamin-i/grelot/blob/main/.github/SUPPORT.md#security).
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      placeholder: I want critical notifications to play a sound while other notifications stay quiet.
+    validations:
+      required: true
+  - type: textarea
+    id: attempts
+    attributes:
+      label: What have you tried so far?
+      description: Mention a guide, command or setting and what happened. It’s fine if you haven’t started yet.
+  - type: input
+    id: environment
+    attributes:
+      label: Your setup
+      description: Share your distribution, installation method and Grelot version if known.
+      placeholder: Debian 13, .deb packages, version unknown

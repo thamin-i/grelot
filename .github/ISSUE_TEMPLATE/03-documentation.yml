@@ -1,0 +1,29 @@
+name: Documentation improvement
+description: Report a confusing instruction, missing step or broken link.
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for the wiki, README, packaged guides and command help.
+        This is public. Replace private paths and notification text with examples.
+  - type: input
+    id: location
+    attributes:
+      label: Affected page or command
+      description: Paste a public page URL, section title or command name.
+      placeholder: Install the packages, step 3
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: What was missing, incorrect or unclear?
+      description: If a command failed, include your distribution and Grelot version if known.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction
+      description: A short explanation or replacement wording is welcome.

@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a new capability or a change to an existing behavior.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Search existing requests](https://github.com/thamin-i/grelot/issues?q=is%3Aissue+label%3Aenhancement) before opening a new one.
+        This is public. Use invented notification text and remove usernames, private paths and tokens from examples.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe a situation where Grelot gets in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: How should Grelot behave?
+      description: An example of what you would see or do is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: If you have a workaround, what makes it difficult to use?
+  - type: textarea
+    id: examples
+    attributes:
+      label: Examples or mockups
+      description: A sample command, configuration snippet or sketch can help illustrate the change.
