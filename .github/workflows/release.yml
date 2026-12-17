@@ -1,0 +1,182 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - debian/**
+      - scripts/release*
+      - scripts/check-package-contents
+      - scripts/installed-check
+      - scripts/package
+      - scripts/source-release
+      - scripts/vendor-notices.py
+      - scripts/verify-attestations
+      - scripts/verify-draft
+      - tests/packaging.py
+      - tests/release.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    name: Validate source and vendor locked dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      digest: ${{ steps.archive.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release invariants and failure cases
+        run: python3 tests/release.py
+      - name: Require matching tag, protected history and successful main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py gate
+      - name: Create and independently unpack the vendored archive
+        id: archive
+        run: |
+          digest=$(scripts/release-source "$RUNNER_TEMP")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: ${{ runner.temp }}/source/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  packages:
+    name: Qualify ${{ matrix.target }}
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: debian
+            target: debian-13-amd64
+          - os: ubuntu
+            target: ubuntu-26.04-amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+      - name: Verify the preceding published package pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py previous ${{ matrix.target }} "$RUNNER_TEMP/previous"
+      - name: Build offline and test installation, upgrade, rollback and removal
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.digest }}
+        run: scripts/release-build ${{ matrix.os }} "$RUNNER_TEMP" "$SOURCE_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ runner.temp }}/${{ matrix.target }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Reconcile qualified files and prepare release notes
+    needs: [source, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/inputs
+      - name: Require one source archive, four matching packages and both manifests
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.digest }}
+        run: |
+          python3 scripts/release.py assemble "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/candidate" "$SOURCE_SHA"
+          python3 scripts/release.py verify "$RUNNER_TEMP/candidate"
+          (cd "$RUNNER_TEMP/candidate/assets" && sha256sum --check SHA256SUMS.downloads)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualified
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    name: Sign and verify all seven assets
+    needs: assemble
+    if: github.repository == 'thamin-i/grelot' && github.event_name != 'pull_request' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualified
+          path: ${{ runner.temp }}/candidate
+      - run: python3 scripts/release.py verify "$RUNNER_TEMP/candidate"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: provenance
+        with:
+          subject-path: ${{ runner.temp }}/candidate/assets/*
+          create-storage-record: false
+      - name: Check signer, source commit, ref and tamper resistance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: scripts/verify-attestations "$RUNNER_TEMP/candidate/assets" "$BUNDLE"
+      - name: Record rehearsal outcome
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "Rehearsal passed on main. No tag, release or draft was created." >> "$GITHUB_STEP_SUMMARY"
+
+  draft:
+    name: Prepare a private draft for human review
+    needs: attest
+    if: github.repository == 'thamin-i/grelot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualified
+          path: ${{ runner.temp }}/candidate
+      - name: Verify public attestations, upload only to a draft and compare GitHub digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release.py verify "$RUNNER_TEMP/candidate"
+          scripts/verify-attestations "$RUNNER_TEMP/candidate/assets"
+          python3 scripts/release.py draft "$RUNNER_TEMP/candidate"
+          echo "Draft verified. Complete the human qualification and publication checklist in support/releases.md." >> "$GITHUB_STEP_SUMMARY"

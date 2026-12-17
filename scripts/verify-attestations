@@ -1,0 +1,27 @@
+#!/bin/bash
+# Verify these exact bytes against a single workflow, commit and ref.
+set -euo pipefail
+assets=$1
+bundle=${2:-}
+args=(--repo thamin-i/grelot --signer-workflow thamin-i/grelot/.github/workflows/release.yml
+      --source-ref "${GITHUB_REF:?}" --source-digest "${GITHUB_SHA:?}" --deny-self-hosted-runners)
+if [[ -n "$bundle" ]]; then args+=(--bundle "$bundle"); fi
+for file in "$assets"/*; do
+    gh attestation verify "$file" "${args[@]}"
+done
+# Change one byte stream outside the qualified set and check for rejection.
+if [[ -n "$bundle" ]]; then
+    probe=$(mktemp -d)
+    trap 'rm -rf -- "$probe"' EXIT
+    cp "$assets/SHA256SUMS.downloads" "$probe/"
+    echo tampered >> "$probe/SHA256SUMS.downloads"
+    if gh attestation verify "$probe/SHA256SUMS.downloads" "${args[@]}" > "$probe/result" 2>&1; then
+        echo 'A modified checksum manifest was accepted' >&2
+        exit 1
+    fi
+    grep -Eiq 'digest|no (matching )?attestations|no matches|no matching subject' "$probe/result" || {
+        cat "$probe/result" >&2
+        exit 1
+    }
+    echo 'Modified manifest correctly rejected'
+fi

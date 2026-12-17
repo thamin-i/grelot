@@ -17,6 +17,10 @@ override_dh_auto_build:
 override_dh_auto_install:
 	dh_auto_install
 
+# Cargo checksums include *.orig and other files normally removed as backups.
+override_dh_clean:
+	dh_clean -Xvendor/
+
 override_dh_auto_clean:
 	rm -rf target debian/examples debian/third-party
 

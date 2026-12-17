@@ -10,9 +10,28 @@ directory=$(mktemp -d)
 trap 'rm -rf -- "$directory"' EXIT
 tar -xzf "$archive" -C "$directory"
 cd "$directory"/grelot-*
+python3 scripts/release.py version
 rollback_version() {
-    sed -i -E 's/1\.0\.0-rc\.[1-9][0-9]*/1.0.0-rc.0/g' Cargo.toml Cargo.lock
-    sed -i -E '1s/1\.0\.0~rc\.[1-9][0-9]*-1/1.0.0~rc.0-1/' debian/changelog
+    # Synthetic local fixture only. Release qualification uses published packages.
+    python3 - <<'PYTHON'
+from pathlib import Path
+import re
+import tomllib
+
+manifest = Path("Cargo.toml")
+upstream = tomllib.loads(manifest.read_text())["workspace"]["package"]["version"]
+fixture = upstream.split("-")[0] + "-rc.0"
+manifest.write_text(manifest.read_text().replace(f'version = "{upstream}"', f'version = "{fixture}"', 1))
+lock = Path("Cargo.lock")
+blocks = lock.read_text().split("[[package]]")
+for index, block in enumerate(blocks[1:], 1):
+    if "source" not in tomllib.loads(block):
+        blocks[index] = block.replace(f'version = "{upstream}"', f'version = "{fixture}"', 1)
+lock.write_text("[[package]]".join(blocks))
+changelog = Path("debian/changelog")
+changelog.write_text(re.sub(r"^grelot \([^)]+\)", "grelot (" + fixture.replace("-", "~") + "-1)",
+                            changelog.read_text(), count=1))
+PYTHON
 }
 case "$fixture" in
     candidate|--with-rollback) ;;

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Read-only final inspection. A maintainer publishes from GitHub after human qualification.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+repo=thamin-i/grelot
+versions=$(python3 scripts/release.py version)
+tag=v${versions% *}
+export GITHUB_REF="refs/tags/$tag"
+GITHUB_SHA=$(git rev-parse "$GITHUB_REF^{commit}")
+export GITHUB_SHA
+test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+test "$(gh api "repos/$repo/immutable-releases" --jq .enabled)" = true
+test "$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft)" = true
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+gh release download "$tag" --repo "$repo" --dir "$work/assets"
+python3 scripts/release.py verify "$work"
+scripts/verify-attestations "$work/assets"
+cat "$work/assets/SHA256SUMS"
+echo 'Verified the draft against the tag. Human qualification and approval are still required.'
