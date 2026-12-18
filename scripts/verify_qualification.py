@@ -43,6 +43,37 @@ def selected_attempts(attempts, identity):
     return current
 
 
+def audio_gaps(selected, identity, evidence, registry, gaps):
+    """Require one complete installed run per target, bound to the reviewed artifacts."""
+    blocked = set()
+    for target, distribution in TARGETS.items():
+        keys = {(target, case, "installed/" + name) for case, name in registry["installed_audio"]()}
+        if keys.intersection(gaps):
+            # Reconciliation already flagged missing, skipped or untrusted paths.
+            blocked.update(keys)
+            continue
+        paths = {selected[key]["evidence"] for key in keys}
+        if len(paths) != 1:
+            blocked.update(keys)
+            continue
+        installed = identity["targets"][distribution]
+        try:
+            report = json.loads((evidence / paths.pop()).read_text())
+            events = report.pop("events")
+            if type(report["exit"]) is not int or report != {
+                "exit": 0,
+                "target": target,
+                "binary_sha256": installed["binary_sha256"],
+                "package_sha256": installed["package_sha256"],
+                "archive_sha256": identity["archive_sha256"],
+                "fixture_sha256": sha256((ROOT / "tests/test_urgency_sounds.py").read_bytes()).hexdigest(),
+            } or sorted(events) != sorted(registry["audio_probes"]()):
+                blocked.update(keys)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            blocked.update(keys)
+    return blocked
+
+
 def installed_events(evidence, label, identity, target, minimum_seconds):
     installed = identity["targets"][target]
     expected = {
@@ -120,6 +151,7 @@ def qualification(identity_file, attempts, criteria, rehearsal, evidence):
     required = fixture["inventory"]()
     selected = selected_attempts(attempts, identity)
     gaps = fixture["reconcile"](required, selected.values(), artifact, evidence)
+    gaps = sorted(set(gaps) | audio_gaps(selected, identity, evidence, fixture, gaps))
     counts = Counter(
         "blocked" if status == "passed" else status
         for status in (selected.get(row, {}).get("status", "unrun") for row in gaps)
@@ -135,7 +167,8 @@ def qualification(identity_file, attempts, criteria, rehearsal, evidence):
         if status == "passed":
             path = (evidence / row.get("evidence", "")).resolve()
             if not (row.get("digest") == artifact and row.get("reviewed_by") and row.get("observation")
-                    and path.is_relative_to(evidence.resolve()) and path.is_file()
+                    and not row.get("skipped") and path.is_relative_to(evidence.resolve())
+                    and path.is_file() and path.stat().st_size
                     and sha256(path.read_bytes()).hexdigest() == row.get("sha256")):
                 status = "blocked"
         actual_criteria[key] = status

@@ -11,6 +11,47 @@ TARGETS = ("debian13", "ubuntu26.04")
 CASES = tomllib.loads((HERE / "cases.toml").read_text())
 
 
+# Supplement the stable base cases without changing their identifiers.
+# Each installed probe has one primary obligation, even when it also
+# supplies observations for other sound requirements.
+AUDIO_CASES = (
+    ("S06", "relative_urgency_file_plays_on_first_display", ""),
+    ("S02", "urgency_tone_mapping_preference_and_suppression", ""),
+    ("S07", "unusable_configured_files_leave_toasts_and_sender_audio_available", ""),
+    ("S05", "configured_sound_stops_on_hold_and_skips_playback_without_audio", ""),
+    ("S11", "configured_audio_shares_mixed_media_capacity", ""),
+    ("S09", "configured_audio_obeys_replacement_policies", ""),
+    ("S08", "reload_applies_sound_selection_to_new_revisions", "False-"),
+    ("S08", "reload_applies_sound_selection_to_new_revisions", "True-"),
+)
+
+
+def installed_audio():
+    for case, name, parameter in AUDIO_CASES:
+        for backend in ("pulseaudio", "pipewire"):
+            yield case, f"test_{name}[{parameter}{backend}]"
+
+
+def audio_probes():
+    for _, name in installed_audio():
+        for phase in ("setup", "call", "teardown"):
+            yield [name, phase, "passed"]
+
+
+def sound_obligations():
+    for case, name in installed_audio():
+        yield case, "installed/" + name
+    # These require independent observations beyond a passing test count.
+    yield "S01", "legacy-modes-and-defaults"
+    yield "S03", "sender-first-fallback-order"
+    yield "S04", "configured-first-fallback-order"
+    yield "S06", "config-roots-and-path-limits"
+    yield "S09", "confirmed-start-boundary"
+    yield "S10", "first-display-and-stale-results"
+    yield "S12", "shipped-guide-and-sample"
+    yield "S12", "rc4-config-and-pending-rollback"
+
+
 def settings():
     for section, keys in CASES["settings"].items():
         for key in keys:
@@ -60,6 +101,7 @@ def obligations():
             yield code, f"line-{index}"
     for layer in ("unit", "lifecycle", "wire", "headless", "desktop", "visual", "release-rehearsal", "matrix"):
         yield "T17", layer
+    yield from sound_obligations()
 
 
 def inventory():
