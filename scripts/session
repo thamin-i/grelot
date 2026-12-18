@@ -20,12 +20,15 @@ Exec=/bin/false %u
 EOF
 printf '[Default Applications]\nx-scheme-handler/http=fixture.desktop;\nx-scheme-handler/https=fixture.desktop;\n' > "$XDG_CONFIG_HOME/mimeapps.list"
 export GRELOT_M01_ISOLATED=1
+# A short-lived readiness probe can disconnect before i3 opens the display.
+# Keep this per-session X server alive across that last-client transition.
+screen='-screen 0 1280x720x24 -nolisten tcp -noreset'
 if [[ "${1:-}" == --rehearsal ]]; then
     shift
-    dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
+    dbus-run-session -- xvfb-run -a -s "$screen" \
         python3 -u tests/rehearsal.py "$@"
     exit
 fi
-timeout 420 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
+timeout 420 dbus-run-session -- xvfb-run -a -s "$screen" \
    python3 -m pytest -p no:cacheprovider -ra -v --junitxml="$CARGO_TARGET_DIR/probes.xml" tests "$@"
 

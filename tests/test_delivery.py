@@ -85,12 +85,13 @@ def windows(env=None):
     observed.check_returncode()
 
 
-def liveness(window):
-    return "IsViewable" in sp.run(["xwininfo","-id",hex(window)],capture_output=True,text=True,timeout=3).stdout
+def liveness(window, env=None):
+    info=sp.run(["xwininfo","-id",hex(window)],env=env,capture_output=True,text=True,timeout=3)
+    return "IsViewable" in info.stdout
 
 
-def mapped_windows():
-    return [window for window in windows() if liveness(window)]
+def mapped_windows(env=None):
+    return [window for window in windows(env) if liveness(window,env)]
 
 
 def changed_pixels(connection,window,previous):
