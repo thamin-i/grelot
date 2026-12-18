@@ -3,6 +3,8 @@
 export CARGO_NET_OFFLINE = true
 export CARGO_TARGET_DIR = $(CURDIR)/target
 export GRELOT_CONTROL_OWNER = thamin_i
+# Keep Rust source locations independent of the temporary extraction directory.
+export RUSTFLAGS += --remap-path-prefix=$(CURDIR)=/usr/src/grelot
 
 %:
 	dh $@

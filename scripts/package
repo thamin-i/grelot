@@ -50,10 +50,19 @@ build_pair() {
     local version upstream
     version=$(dpkg-parsechangelog --show-field Version)
     upstream=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+    SOURCE_DATE_EPOCH=$(dpkg-parsechangelog --show-field Timestamp)
+    export SOURCE_DATE_EPOCH
+    printf 'Build epoch %s\n' "$SOURCE_DATE_EPOCH"
     dpkg-buildpackage --build=binary --unsigned-changes --unsigned-source "$@"
     for package in grelot grelotctl; do
         test "$(target/release/"$package" --version)" = "$package $upstream"
         file="${package}_${version}_amd64.deb"
+        # Check the final stripped executable before exporting this package.
+        test -s "debian/$package/usr/bin/$package"
+        if grep -aFq -- "$PWD/" "debian/$package/usr/bin/$package"; then
+            echo "$package contains the temporary build path" >&2
+            exit 1
+        fi
         test ! -e "$output/$file"
         install -m 0644 "$directory/$file" "$output/$file"
     done

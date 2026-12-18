@@ -8,6 +8,24 @@ Wait for the latest push to `main` to pass Grelot CI, then choose **Run workflow
 
 Pull requests touching release tooling exercise packaging and the installed tests with read-only permissions. They cannot invoke the signing or draft jobs. Run `python3 tests/release.py` for the offline contract checks.
 
+For 1.0.0, run two independent rehearsals on the same reviewed main commit.
+Download each run’s `qualified` artifact into a different directory and
+retain the workflow logs and attestation results. From that commit, verify
+each set against the release workflow and compare the seven original files.
+
+```sh
+export GITHUB_REF=refs/heads/main
+GITHUB_SHA=$(git rev-parse HEAD)
+export GITHUB_SHA
+scripts/verify-attestations first/assets &&
+  scripts/verify-attestations second/assets &&
+  python3 scripts/release.py compare first second
+```
+
+Check the run IDs and commit in both workflow records. Matching bytes alone
+cannot establish independent builds. Investigate any difference before
+requesting tag approval. After a change, repeat both runs on the new commit.
+
 ## Prepare a version
 
 1. Update the workspace version, Cargo.lock, the first Debian changelog entry, installation examples and release notes in a pull request. Keep the preceding published version as the second changelog entry for upgrade and rollback. A missing earlier package blocks qualification.

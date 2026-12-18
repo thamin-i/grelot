@@ -177,6 +177,19 @@ def verify(version, assets):
     return {p.name: "sha256:" + digest(p) for p in assets.iterdir()}
 
 
+def compare(version, first, second):
+    """Compare two complete release sets without rewriting either manifest."""
+    names = verify(version, first)
+    verify(version, second)
+    differences = []
+    for name in sorted(names):
+        left, right = first / name, second / name
+        require(not left.samefile(right), f"Both builds reference the same file: {name}")
+        if left.read_bytes() != right.read_bytes():
+            differences.append(name)
+    require(not differences, "Release assets differ: " + ", ".join(differences))
+
+
 def draft(version, dest):
     # A tag push is the only route to a draft. Publication belongs to a human.
     require(os.environ["GITHUB_EVENT_NAME"] == "push"
@@ -213,6 +226,9 @@ def main():
     build.add_argument("root", type=Path)
     build.add_argument("dest", type=Path)
     build.add_argument("source_sha")
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("first", type=Path)
+    comparison.add_argument("second", type=Path)
     for command in ["verify", "draft"]:
         commands.add_parser(command).add_argument("dest", type=Path)
     args = parser.parse_args()
@@ -229,6 +245,9 @@ def main():
         assemble(version, args.root, args.dest, args.source_sha)
     elif args.action == "verify":
         verify(version, args.dest / "assets")
+    elif args.action == "compare":
+        compare(version, args.first / "assets", args.second / "assets")
+        print("All seven release assets are byte-identical")
     elif args.action == "draft":
         draft(version, args.dest)
 
