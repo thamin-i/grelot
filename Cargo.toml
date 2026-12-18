@@ -25,7 +25,7 @@ glib = "0.21"
 gtk4 = "0.10"
 cairo-rs = "0.21"
 pangocairo = "0.21"
-x11rb = { version = "0.13", features = ["randr", "shape", "xinput"] }
+x11rb = { version = "0.14", features = ["randr", "shape", "xinput"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 resvg = { version = "0.45", default-features = false }
 libc = "0.2"
