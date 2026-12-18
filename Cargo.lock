@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "grelot"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "cairo-rs",
  "gio",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "grelot-config"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "serde",
  "toml",
@@ -500,11 +500,11 @@ dependencies = [
 
 [[package]]
 name = "grelot-core"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 
 [[package]]
 name = "grelot-protocol"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "gio",
  "glib",
@@ -513,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "grelotctl"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "gio",
  "glib",
