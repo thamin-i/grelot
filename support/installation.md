@@ -19,7 +19,7 @@ Use `sudo` for package management only.
 
 Download both `.deb` files for your distribution and `SHA256SUMS.downloads`
 from the same [published Grelot release](https://github.com/thamin-i/grelot/releases).
-The examples use **1.0.0-rc.6** (Debian version `1.0.0~rc.6-1`). If you
+The examples use **1.0.0** (Debian version `1.0.0-1`). If you
 downloaded a different release, use its filenames throughout this guide.
 If your distribution has no matching pair, [build from source](#build-from-source).
 
@@ -29,9 +29,9 @@ only after the release checksums match.
 
 ```sh
 target=debian-13-amd64  # Use ubuntu-26.04-amd64 on Ubuntu.
-grep -F "  grelot_1.0.0-rc.6-1_${target}.deb" SHA256SUMS.downloads | sha256sum -c - &&
-grep -F "  grelotctl_1.0.0-rc.6-1_${target}.deb" SHA256SUMS.downloads | sha256sum -c - &&
-  sudo apt install "./grelotctl_1.0.0-rc.6-1_${target}.deb" "./grelot_1.0.0-rc.6-1_${target}.deb"
+grep -F "  grelot_1.0.0-1_${target}.deb" SHA256SUMS.downloads | sha256sum -c - &&
+grep -F "  grelotctl_1.0.0-1_${target}.deb" SHA256SUMS.downloads | sha256sum -c - &&
+  sudo apt install "./grelotctl_1.0.0-1_${target}.deb" "./grelot_1.0.0-1_${target}.deb"
 ```
 
 The standalone `grelotctl` package can send notifications through an
@@ -86,12 +86,12 @@ when the default branch and the published packages differ.
 
 ### Build the packages offline
 
-Download the attached `grelot-1.0.0-rc.6.tar.gz` archive and
+Download the attached `grelot-1.0.0.tar.gz` archive and
 `SHA256SUMS.downloads` from the same [Grelot release](https://github.com/thamin-i/grelot/releases).
 Verify the archive in the download directory before transferring it to the target.
 
 ```sh
-grep -F '  grelot-1.0.0-rc.6.tar.gz' SHA256SUMS.downloads | sha256sum -c
+grep -F '  grelot-1.0.0.tar.gz' SHA256SUMS.downloads | sha256sum -c
 ```
 
 You can also create a vendored archive from a clean checkout on a connected
@@ -144,11 +144,11 @@ skip this step if the examples are present.
 Some minimal installations exclude `/usr/share/doc`. In that case, open
 the directory containing the daemon `.deb` for your installed version and
 extract a temporary copy as your regular user. Set `daemon_deb` to that file.
-The example uses the Debian rc.6 download filename. For source builds, use
+The example uses the Debian 13 download filename for 1.0.0. For source builds, use
 the daemon package in the new `.local/packages.*` directory.
 
 ```sh
-daemon_deb=./grelot_1.0.0-rc.6-1_debian-13-amd64.deb
+daemon_deb=./grelot_1.0.0-1_debian-13-amd64.deb
 GRELOT_EXAMPLES=$(mktemp -d)
 export GRELOT_EXAMPLES
 dpkg-deb --fsys-tarfile "$daemon_deb" | \
@@ -349,9 +349,11 @@ The hold token stays within the wrapper. i3lock secures the session.
 
 ## Upgrade and rollback
 
-Install each new pair together. The running process continues serving
-until you deliberately stop and restart it. Use the same startup option for
-the new process. Verify the provider and new version after the restart.
+Upgrading from RC6 to 1.0.0 preserves your configuration, key bindings and
+saved Pending items. Install both packages together. The running process
+continues serving until you deliberately stop and restart it. Use the same
+startup option for the new process. Verify the provider and new version
+after the restart.
 
 For rollback, stop the running Grelot process cleanly and install both
 earlier package files together with `sudo apt install --allow-downgrades`.

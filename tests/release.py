@@ -80,6 +80,26 @@ class ReleaseTests(unittest.TestCase):
             (path / "qualified.sha256").write_text("".join(sorted(rows, key=lambda row: row[66:])))
         return release.digest(archive)
 
+    def test_compare_independent_builds(self):
+        version = release.Version.parse("1.0.0-1")
+        sha = self.inputs(version)
+        first, second = self.root / "first", self.root / "second"
+        for dest in (first, second):
+            release.assemble(version, self.root, dest, sha)
+        release.compare(version, first / "assets", second / "assets")
+        with self.assertRaises(ValueError):
+            release.compare(version, first / "assets", first / "assets")
+
+        # A second build can be internally consistent yet differ from the first.
+        other = second / "assets"
+        name = "grelotctl_1.0.0-1_debian-13-amd64.deb"
+        (other / name).write_bytes(b"changed build path")
+        for manifest, contents in release.manifests(version, other).items():
+            (other / manifest).write_text(contents)
+        release.verify(version, other)
+        with self.assertRaisesRegex(ValueError, name):
+            release.compare(version, first / "assets", other)
+
     def test_tampering(self):
         dest = self.root / "candidate"
         sha = self.inputs(self.version)
