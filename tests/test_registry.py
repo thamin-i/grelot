@@ -20,12 +20,14 @@ def test_inventory():
     assert checks["section7"] == 22 and checks["follow-up"] == 10
     assert sum(k.startswith("T") for k in checks) == 26
     assert all(checks[c] == 6 for c in ("C01", "C02", "C03"))
+    audio = [(case, variant) for case, variant in obligations() if case.startswith("S")]
+    assert len(audio) == 24 and {case for case, _ in audio} == {f"S{i:02}" for i in range(1, 13)}
     assert len(inventory()) == len(set(inventory())) == 2 * (len(rows) + len(list(obligations())))
     # Keep case and variant drift visible even when the totals stay the same.
     output = io.StringIO(newline="")
     write_inventory(output)
     assert hashlib.sha256(output.getvalue().encode()).hexdigest() == (
-        "6d7ba70d564d67edd97f57c4ed85b9c4fc806994264680f24da5f3ce224bfd89"
+        "59490c34cfc21d38e9e6fc973569cda8e5484805f38454e1e40fbaa99f89e280"
     )
 
 
@@ -62,3 +64,50 @@ def test_evidence(tmp_path, fault):
     gaps = reconcile(required, attempts, artifact, tmp_path)
     assert gaps == ([] if fault == "none" else required)
 
+
+def test_installed_audio_evidence(tmp_path):
+    """A signed-off variant cannot stand in for a failed or skipped installed run."""
+    import json
+    from pathlib import Path
+    import runpy
+
+    root = Path(__file__).resolve().parents[1]
+    gate = runpy.run_path(str(root / "scripts/verify_qualification.py"))
+    registry = runpy.run_path(str(root / "tests/registry.py"))
+    identity = {"archive_sha256": "a" * 64, "targets": {}}
+    selected = {}
+    reports = {}
+    for target, distribution in gate["TARGETS"].items():
+        installed = {key: {"grelot": target + key, "grelotctl": target + key + "-cli"}
+                     for key in ("binary_sha256", "package_sha256")}
+        identity["targets"][distribution] = installed
+        reports[target] = dict(installed, target=target, archive_sha256=identity["archive_sha256"],
+                               fixture_sha256=hashlib.sha256((root / "tests/test_urgency_sounds.py").read_bytes()).hexdigest(),
+                               exit=0, events=list(registry["audio_probes"]()))
+        (tmp_path / target).write_text(json.dumps(reports[target]))
+        for case, name in registry["installed_audio"]():
+            selected[target, case, "installed/" + name] = {"evidence": target}
+
+    def blocked(gaps=()):
+        return gate["audio_gaps"](selected, identity, tmp_path, registry, gaps)
+
+    assert not blocked()
+    keys = {key for key in selected if key[0] == "debian13"}
+    first = next(iter(keys))
+    assert blocked([first]) == keys
+    selected[first]["evidence"] = "elsewhere"
+    assert blocked() == keys
+    selected[first]["evidence"] = "debian13"
+    good = reports["debian13"]
+    events = good["events"]
+    name, phase, _ = events[1]
+    for change in (
+        {"events": events[1:]}, {"events": events + [events[0]]},
+        {"events": [events[0], [name, phase, "skipped"], *events[2:]]},
+        {"events": [*events[:-1], [name, "teardown", "failed"]]},
+        {"binary_sha256": reports["ubuntu26.04"]["binary_sha256"]},
+        {"package_sha256": {}}, {"archive_sha256": "b" * 64}, {"fixture_sha256": "stale"},
+        {"target": "ubuntu26.04"}, {"exit": 1}, {"skipped": True},
+    ):
+        (tmp_path / "debian13").write_text(json.dumps(good | change))
+        assert blocked() == keys, change

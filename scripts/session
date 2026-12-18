@@ -23,6 +23,10 @@ export GRELOT_M01_ISOLATED=1
 # A short-lived readiness probe can disconnect before i3 opens the display.
 # Keep this per-session X server alive across that last-client transition.
 screen='-screen 0 1280x720x24 -nolisten tcp -noreset'
+if [[ "${1:-}" == --installed-audio ]]; then
+    timeout 420 dbus-run-session -- xvfb-run -a -s "$screen" python3 -u tests/installed_audio.py
+    exit
+fi
 if [[ "${1:-}" == --rehearsal ]]; then
     shift
     dbus-run-session -- xvfb-run -a -s "$screen" \
