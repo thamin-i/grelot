@@ -13,7 +13,7 @@ from dbus_next import MessageType, Variant
 from conftest import probe, stop, tool, wait_for
 from test_delivery import (
     STANDARD, X11, clients, daemon, environment, exchange, mapped_windows, new_id,
-    owner, until,
+    owner, until, windows,
 )
 
 
@@ -375,8 +375,16 @@ def test_m05_large_desktop_corners_orders_and_solid_fallback(tmp_path):
             def desktop_tool(*args):
                 return sp.check_output(args,env=display,text=True,timeout=3).strip()
             def mapped():
-                tree=desktop_tool("xwininfo","-root","-tree")
-                return [int(line,16) for line in re.findall(r'(0x[0-9a-f]+) "Grelot":',tree)]
+                return mapped_windows(display)
+            def pair():
+                visible=mapped()
+                return visible if len(visible)>=2 else None
+
+            # A superseded frame may have named a window without ever mapping it.
+            hidden=x.keyboard(mapped=False)
+            desktop_tool("xprop","-id",hex(hidden),"-f","WM_NAME","8s","-set","WM_NAME","Grelot")
+            assert hidden in windows(display)
+            assert not mapped(), "an unmapped toast must not count as visible"
             keyboard=x.keyboard()
             desktop_tool("xdotool","windowactivate","--sync",str(keyboard))
             focus=desktop_tool("xdotool","getwindowfocus")
@@ -396,7 +404,9 @@ def test_m05_large_desktop_corners_orders_and_solid_fallback(tmp_path):
                         critical=await send(bus,"Critical sample",
                             "<b>Validated</b> <i>formatting</i> <u>and a link</u>\nParagraph e\u0301 🐱 العربية.",
                             hints={"urgency":Variant("y",2),"value":Variant("i",65)})
-                        second,=wait_for(lambda:[w for w in mapped() if w!=first])
+                        visible=wait_for(pair)
+                        assert len(visible)==2 and first in visible, visible
+                        second,=(w for w in visible if w!=first)
                         outer=first if order=="oldest-first" else second
                         ox,oy,ow,oh=rectangle(outer,env)
                         assert ox== (16 if corner.endswith("left") else 1484)
