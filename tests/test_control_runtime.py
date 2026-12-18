@@ -466,7 +466,7 @@ def test_m07_notify_send_tags_and_graphical_transfer(tmp_path):
         source.write_bytes(bytes(range(256))*2048)
         client_script=tmp_path/"transfer.py"
         client_script.write_text('''
-import sys, threading
+import os, sys, threading
 import gi
 gi.require_version("Gtk","4.0")
 from gi.repository import Gio, GLib, Gtk
@@ -475,7 +475,7 @@ from pathlib import Path
 source, dest = map(Path, sys.argv[1:])
 standard="org.freedesktop.Notifications"
 bus=Gio.bus_get_sync(Gio.BusType.SESSION)
-win=Gtk.Window(title="Transfer fixture",default_width=240,default_height=110)
+win=Gtk.Window(title="Preparing transfer",default_width=240,default_height=110)
 button=Gtk.Button(label="Copy fixture")
 win.set_child(button)
 
@@ -495,31 +495,42 @@ def copy():
     print(first, Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version(), flush=True)
 
 button.connect("clicked", lambda b: threading.Thread(target=copy,daemon=True).start())
+# Mapping can precede the first painted button. Publish the target only
+# when the fixture can accept a real pointer click.
+def ready(clock):
+    if button.get_mapped() and button.get_width()>0 and button.get_height()>0:
+        clock.disconnect(handler)
+        win.set_title(f"Transfer fixture {os.getpid()}")
+
 win.present()
+handler=win.get_frame_clock().connect_after("after-paint",ready)
 GLib.MainLoop().run()
 ''')
         async with clients(count=2) as (first,second),daemon(env,first) as (_,unique):
             seen,excluded=listen(first,unique),listen(second,unique)
-            version=tool("notify-send","--version")
-            output=tool("notify-send","--print-id","--expire-time=0","--app-name=grelotctl",
-                "--hint","string:x-dunst-stack-tag:fixture","--hint","int:value:24","Notification client")
-            first_id=int(output)
-            await asyncio.sleep(.05)
-            rc,out,err=await ctl("send","Native sender","--tag","fixture","--progress","70",env=env)
-            assert rc==0 and not err
-            tagged=int(out)
-            assert first_id!=tagged
-            await let_status(first,lambda s:s["pending_count"]==1)
-            rc,out,err=await ctl("send","Replacement","--replaces-id",str(tagged),
-                "--tag","different","--progress","100",env=env)
-            assert rc==0 and int(out)==tagged and not err
-            assert (await ctl("send","Invalid","--progress","101",env=env))[0]==2
-            await let_status(first,lambda s:s["pending_count"]==1)
             fixture_env={key:value for key,value in env.items() if key not in {"G_DBUS_DEBUG","G_MESSAGES_DEBUG"}}
             process=await asyncio.create_subprocess_exec("/usr/bin/python3",client_script,source,copied,
                 env=fixture_env,stdout=sp.PIPE,stderr=sp.PIPE)
             try:
-                window,=wait_for(lambda:named("Transfer fixture"))
+                window,=wait_for(lambda:named(f"Transfer fixture {process.pid}"))
+                assert int(tool("xdotool","getwindowpid",str(window)))==process.pid
+                # Start the timed notifications after GTK startup. The CLI
+                # requests the server default lifetime for its replacement.
+                version=tool("notify-send","--version")
+                output=tool("notify-send","--print-id","--expire-time=0","--app-name=grelotctl",
+                    "--hint","string:x-dunst-stack-tag:fixture","--hint","int:value:24","Notification client")
+                first_id=int(output)
+                await let_status(first,lambda s:s["pending_count"]==1)
+                rc,out,err=await ctl("send","Native sender","--tag","fixture","--progress","70",env=env)
+                assert rc==0 and not err
+                tagged=int(out)
+                assert first_id!=tagged
+                await let_status(first,lambda s:s["pending_count"]==1)
+                rc,out,err=await ctl("send","Replacement","--replaces-id",str(tagged),
+                    "--tag","different","--progress","100",env=env)
+                assert rc==0 and int(out)==tagged and not err
+                assert (await ctl("send","Invalid","--progress","101",env=env))[0]==2
+                await let_status(first,lambda s:s["pending_count"]==1)
                 x,y,w,h=rectangle(window)
                 click(window,w//2,h//2)
                 reply=await asyncio.wait_for(process.stdout.readline(),6)
